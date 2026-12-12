@@ -57,6 +57,11 @@ const TITLE_KEYWORDS = [
   "frontend", "front end", "front-end",
   "backend", "back end", "back-end",
   "full stack", "fullstack", "full-stack",
+  "web developer", "web development", "website developer",
+  "wordpress", "woocommerce", "elementor",
+  "react", "next.js", "nextjs",
+  "javascript", "typescript", "node.js", "nodejs",
+  "php", "laravel", "shopify", "ui developer", "mern",
   "digital marketing", "digital marketer",
   "seo", "search engine optimization"
 ];
