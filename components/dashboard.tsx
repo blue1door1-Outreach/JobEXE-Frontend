@@ -255,7 +255,13 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
   const filteredDrafts = useMemo(() => {
     const query = draftQuery.trim().toLowerCase();
     return drafts.filter((d) => {
-      if (draftStatus && (d.status ?? "").toLowerCase() !== draftStatus) return false;
+      const status = (d.status ?? "").toLowerCase();
+      if (draftStatus) {
+        if (status !== draftStatus) return false;
+      } else if (["skipped", "failed"].includes(status)) {
+        // Old drafts for jobs the gates rejected stay in the sheet but out of view.
+        return false;
+      }
       if (!query) return true;
       const haystack = [d.company, d.title, d.to_email, d.subject].join(" ").toLowerCase();
       return haystack.includes(query);
@@ -611,6 +617,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                 <option value="ready">Ready</option>
                 <option value="applied">Applied</option>
                 <option value="sent">Sent</option>
+                <option value="skipped">Skipped</option>
                 <option value="failed">Failed</option>
               </select>
               <input
