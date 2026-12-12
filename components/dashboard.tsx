@@ -53,6 +53,31 @@ function ageLabel(value?: string): string {
   return `${days}d ago`;
 }
 
+const TITLE_KEYWORDS = [
+  "frontend", "front end", "front-end",
+  "backend", "back end", "back-end",
+  "full stack", "fullstack", "full-stack",
+  "digital marketing", "digital marketer",
+  "seo", "search engine optimization"
+];
+
+const LOCAL_PLACES = [
+  "bangladesh", "dhaka", "chattogram", "chittagong", "sylhet", "khulna",
+  "rajshahi", "barishal", "rangpur", "mymensingh", "savar", "gazipur",
+  "narayanganj"
+];
+
+function hasWantedTitle(title?: string): boolean {
+  const value = (title ?? "").toLowerCase();
+  return TITLE_KEYWORDS.some((keyword) => value.includes(keyword));
+}
+
+function isLocalMatch(match: Match): boolean {
+  if (match.work_mode) return match.work_mode === "local";
+  const location = (match.location ?? "").toLowerCase();
+  return LOCAL_PLACES.some((place) => location.includes(place));
+}
+
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
   const type = res.headers.get("content-type") ?? "";
@@ -167,6 +192,126 @@ function StepCard({
   );
 }
 
+function MatchTable({
+  rows,
+  visible,
+  busy,
+  onDraft,
+  onDetail
+}: {
+  rows: Match[];
+  visible: number;
+  busy: string | null;
+  onDraft: (uid: string) => void;
+  onDetail: (uid: string) => void;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+            <th className="px-5 py-3 font-semibold">Score</th>
+            <th className="px-5 py-3 font-semibold">Role</th>
+            <th className="px-5 py-3 font-semibold">Company</th>
+            <th className="px-5 py-3 font-semibold">Location</th>
+            <th className="px-5 py-3 font-semibold">Verdict</th>
+            <th className="px-5 py-3 font-semibold">Posted</th>
+            <th className="px-5 py-3 font-semibold">Apply via</th>
+            <th className="px-5 py-3 font-semibold">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(0, visible).map((m) => (
+            <tr key={m.uid} className="border-t border-slate-100 transition hover:bg-slate-50">
+              <td className="px-5 py-3">
+                <span className="inline-flex min-w-11 items-center justify-center rounded-lg bg-indigo-50 px-2 py-1 font-bold text-indigo-600">
+                  {Math.round(Number(m.score) || 0)}
+                </span>
+              </td>
+              <td className="px-5 py-3 font-semibold text-slate-900">{m.title || "(no title)"}</td>
+              <td className="px-5 py-3 text-slate-600">{m.company || "-"}</td>
+              <td className="px-5 py-3 text-slate-600">{m.location || "-"}</td>
+              <td className="px-5 py-3">
+                <Badge label={m.verdict || "unscored"} className={verdictClasses(m.verdict)} />
+              </td>
+              <td className="px-5 py-3 text-slate-600" title={m.posted_at || ""}>
+                {ageLabel(m.posted_at)}
+              </td>
+              <td className="px-5 py-3 text-slate-600">
+                {m.apply_email ? (
+                  <span title={m.apply_email}>{m.apply_email}</span>
+                ) : m.url ? (
+                  <a
+                    href={m.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline"
+                  >
+                    Apply page <ExternalIcon size={14} />
+                  </a>
+                ) : (
+                  m.apply_method || "-"
+                )}
+              </td>
+              <td className="px-5 py-3">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy === `draft:${m.uid}`}
+                    onClick={() => onDraft(m.uid)}
+                    className="jx-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                  >
+                    {busy === `draft:${m.uid}` ? "Drafting..." : "Draft"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDetail(m.uid)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                  >
+                    Details
+                  </button>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MatchGroup({
+  title,
+  empty,
+  rows,
+  visible,
+  busy,
+  onDraft,
+  onDetail
+}: {
+  title: string;
+  empty: string;
+  rows: Match[];
+  visible: number;
+  busy: string | null;
+  onDraft: (uid: string) => void;
+  onDetail: (uid: string) => void;
+}) {
+  return (
+    <section className="border-b border-slate-200 last:border-b-0">
+      <div className="flex items-center justify-between gap-3 bg-slate-50 px-5 py-2.5">
+        <h4 className="text-sm font-bold text-slate-900">{title}</h4>
+        <span className="text-xs font-semibold text-slate-500">{rows.length}</span>
+      </div>
+      {rows.length ? (
+        <MatchTable rows={rows} visible={visible} busy={busy} onDraft={onDraft} onDetail={onDetail} />
+      ) : (
+        <p className="px-5 py-6 text-center text-sm text-slate-500">{empty}</p>
+      )}
+    </section>
+  );
+}
+
 export default function Dashboard({ initialStats, initialMatches, initialDrafts, initialError }: Props) {
   const [stats, setStats] = useState<Stats | null>(initialStats);
   const [matches, setMatches] = useState<Match[]>(initialMatches ?? []);
@@ -243,6 +388,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
     const query = matchQuery.trim().toLowerCase();
     const min = Number(minScore) || 0;
     return matches.filter((m) => {
+      if (!hasWantedTitle(m.title)) return false;
       if (onlyFit && !["strong", "good"].includes((m.verdict ?? "").toLowerCase())) return false;
       if (verdict && (m.verdict ?? "").toLowerCase() !== verdict) return false;
       if (Number(m.score) < min) return false;
@@ -251,6 +397,9 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
       return haystack.includes(query);
     });
   }, [matches, matchQuery, verdict, minScore, onlyFit]);
+
+  const localMatches = useMemo(() => filteredMatches.filter(isLocalMatch), [filteredMatches]);
+  const remoteMatches = useMemo(() => filteredMatches.filter((m) => !isLocalMatch(m)), [filteredMatches]);
 
   const filteredDrafts = useMemo(() => {
     const query = draftQuery.trim().toLowerCase();
@@ -321,7 +470,6 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
 
   const activeMatch = modal?.type === "match" ? matches.find((m) => m.uid === modal.id) : undefined;
   const activeDraft = modal?.type === "draft" ? drafts.find((d) => d.draft_id === modal.id) : undefined;
-  const slice = filteredMatches.slice(0, visible);
   const verdicts = stats?.verdicts ?? {};
 
   return (
@@ -505,81 +653,24 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-sm">
-                  <thead>
-                    <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                      <th className="px-5 py-3 font-semibold">Score</th>
-                      <th className="px-5 py-3 font-semibold">Role</th>
-                      <th className="px-5 py-3 font-semibold">Company</th>
-                      <th className="px-5 py-3 font-semibold">Location</th>
-                      <th className="px-5 py-3 font-semibold">Verdict</th>
-                      <th className="px-5 py-3 font-semibold">Posted</th>
-                      <th className="px-5 py-3 font-semibold">Apply via</th>
-                      <th className="px-5 py-3 font-semibold">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {slice.map((m) => (
-                      <tr key={m.uid} className="border-t border-slate-100 transition hover:bg-slate-50">
-                        <td className="px-5 py-3">
-                          <span className="inline-flex min-w-11 items-center justify-center rounded-lg bg-indigo-50 px-2 py-1 font-bold text-indigo-600">
-                            {Math.round(Number(m.score) || 0)}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3 font-semibold text-slate-900">{m.title || "(no title)"}</td>
-                        <td className="px-5 py-3 text-slate-600">{m.company || "-"}</td>
-                        <td className="px-5 py-3 text-slate-600">{m.location || "-"}</td>
-                        <td className="px-5 py-3">
-                          <Badge label={m.verdict || "unscored"} className={verdictClasses(m.verdict)} />
-                        </td>
-                        <td className="px-5 py-3 text-slate-600" title={m.posted_at || ""}>
-                          {ageLabel(m.posted_at)}
-                        </td>
-                        <td className="px-5 py-3 text-slate-600">
-                          {m.apply_email ? (
-                            <span title={m.apply_email}>{m.apply_email}</span>
-                          ) : m.url ? (
-                            <a
-                              href={m.url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline"
-                            >
-                              Apply page <ExternalIcon size={14} />
-                            </a>
-                          ) : (
-                            m.apply_method || "-"
-                          )}
-                        </td>
-                        <td className="px-5 py-3">
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              disabled={busy === `draft:${m.uid}`}
-                              onClick={() => void draftMatch(m.uid)}
-                              className="jx-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
-                            >
-                              {busy === `draft:${m.uid}` ? "Drafting..." : "Draft"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setModal({ type: "match", id: m.uid })}
-                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
-                            >
-                              Details
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {filteredMatches.length === 0 ? (
-                <p className="px-5 py-6 text-center text-sm text-slate-500">No matches for these filters yet.</p>
-              ) : null}
+              <MatchGroup
+                title="Dhaka & Bangladesh (local)"
+                empty="No local matches under these filters."
+                rows={localMatches}
+                visible={visible}
+                busy={busy}
+                onDraft={(uid) => void draftMatch(uid)}
+                onDetail={(uid) => setModal({ type: "match", id: uid })}
+              />
+              <MatchGroup
+                title="International remote (open to Bangladesh / worldwide)"
+                empty="No remote matches under these filters."
+                rows={remoteMatches}
+                visible={visible}
+                busy={busy}
+                onDraft={(uid) => void draftMatch(uid)}
+                onDetail={(uid) => setModal({ type: "match", id: uid })}
+              />
 
               {filteredMatches.length > visible ? (
                 <div className="flex justify-center p-4">

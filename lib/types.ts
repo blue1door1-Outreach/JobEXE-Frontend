@@ -21,6 +21,7 @@ export interface Match {
   location?: string;
   remote?: string;
   posted_at?: string;
+  work_mode?: string;
 }
 
 export interface Draft {
