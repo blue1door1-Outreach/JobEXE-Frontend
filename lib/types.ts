@@ -22,6 +22,7 @@ export interface Match {
   remote?: string;
   posted_at?: string;
   work_mode?: string;
+  deadline?: string;
 }
 
 export interface Draft {

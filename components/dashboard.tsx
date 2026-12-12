@@ -221,6 +221,7 @@ function MatchTable({
             <th className="px-5 py-3 font-semibold">Location</th>
             <th className="px-5 py-3 font-semibold">Verdict</th>
             <th className="px-5 py-3 font-semibold">Posted</th>
+            <th className="px-5 py-3 font-semibold">Deadline</th>
             <th className="px-5 py-3 font-semibold">Apply via</th>
             <th className="px-5 py-3 font-semibold">Actions</th>
           </tr>
@@ -241,6 +242,9 @@ function MatchTable({
               </td>
               <td className="px-5 py-3 text-slate-600" title={m.posted_at || ""}>
                 {ageLabel(m.posted_at)}
+              </td>
+              <td className="px-5 py-3 text-slate-600">
+                {m.deadline ? shortDate(m.deadline) : "-"}
               </td>
               <td className="px-5 py-3 text-slate-600">
                 {m.apply_email ? (
@@ -838,6 +842,10 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                   <div>
                     <dt className="text-xs uppercase tracking-wide text-slate-500">Apply via</dt>
                     <dd className="break-words text-slate-900">{activeMatch.apply_email || activeMatch.apply_method || "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Deadline</dt>
+                    <dd className="text-slate-900">{activeMatch.deadline ? shortDate(activeMatch.deadline) : "-"}</dd>
                   </div>
                 </dl>
                 <div>
