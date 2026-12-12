@@ -180,28 +180,49 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4600);
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (withStats = true) => {
     setLoading(true);
-    try {
-      const [nextStats, nextMatches, nextDrafts] = await Promise.all([
-        getJson<Stats>("/api/stats"),
-        getJson<Match[]>("/api/matches?limit=500"),
-        getJson<Draft[]>("/api/drafts")
-      ]);
-      setStats(nextStats);
-      setMatches(Array.isArray(nextMatches) ? nextMatches : []);
-      setDrafts(Array.isArray(nextDrafts) ? nextDrafts.slice().reverse() : []);
-      setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load data");
-    } finally {
-      setLoading(false);
+    const results = await Promise.allSettled([
+      withStats ? getJson<Stats>("/api/stats") : Promise.resolve(null),
+      getJson<Match[]>("/api/matches?limit=500"),
+      getJson<Draft[]>("/api/drafts")
+    ]);
+    const [s, m, d] = results;
+    let succeeded = 0;
+    if (s.status === "fulfilled" && s.value) {
+      setStats(s.value);
+      succeeded += 1;
+    } else if (!withStats) {
+      succeeded += 1;
     }
-  }, []);
+    if (m.status === "fulfilled") {
+      setMatches(Array.isArray(m.value) ? m.value : []);
+      succeeded += 1;
+    }
+    if (d.status === "fulfilled") {
+      setDrafts(Array.isArray(d.value) ? d.value.slice().reverse() : []);
+      succeeded += 1;
+    }
+    const failures = results.filter(
+      (item): item is PromiseRejectedResult => item.status === "rejected"
+    );
+    if (failures.length === 0) {
+      setError(null);
+    } else if (succeeded === 0) {
+      setError(failures[0].reason instanceof Error ? failures[0].reason.message : "Could not load data");
+    } else {
+      pushToast(
+        failures[0].reason instanceof Error ? failures[0].reason.message : "Some data could not load",
+        "error"
+      );
+    }
+    setLoading(false);
+  }, [pushToast]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    // The server already rendered /stats when it was warm, so do not read it twice.
+    void refresh(!initialStats);
+  }, [refresh, initialStats]);
 
   useEffect(() => {
     setVisible(50);
