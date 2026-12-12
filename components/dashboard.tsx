@@ -402,7 +402,11 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
 
             <ul className="grid grid-cols-2 gap-3">
               <StatTile icon={<LayersIcon size={20} />} value={num(stats?.raw_jobs)} label="Raw jobs seen" />
-              <StatTile icon={<GaugeIcon size={20} />} value={num(stats?.matches)} label="Scored matches" />
+              <StatTile
+                icon={<GaugeIcon size={20} />}
+                value={num((verdicts.strong ?? 0) + (verdicts.good ?? 0) + (verdicts.maybe ?? 0))}
+                label="Shortlisted matches"
+              />
               <StatTile icon={<StarIcon size={20} />} value={num(verdicts.strong)} label="Strong matches" />
               <StatTile icon={<FileIcon size={20} />} value={num(stats?.drafts_open ?? stats?.drafts)} label="Drafts ready" />
             </ul>
