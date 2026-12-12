@@ -1,0 +1,4 @@
+# Local development values for `npm run dev` (Cloudflare Vite plugin reads this).
+# In production both values live as Worker secrets/vars, never in the repo.
+API_URL=https://jobexe-api.onrender.com
+API_TOKEN=replace-with-your-api-token

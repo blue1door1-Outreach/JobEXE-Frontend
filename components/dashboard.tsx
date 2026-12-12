@@ -1,0 +1,801 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import {
+  AlertIcon,
+  ChevronIcon,
+  ClockIcon,
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  ExternalIcon,
+  FileIcon,
+  GaugeIcon,
+  LayersIcon,
+  LogoIcon,
+  RefreshIcon,
+  SearchIcon,
+  SendIcon,
+  StarIcon
+} from "@/components/icons";
+import type { Draft, Match, Stats } from "@/lib/types";
+
+type ToastItem = { id: number; message: string; kind: "ok" | "error" | "info" };
+type ModalState = { type: "match"; id: string } | { type: "draft"; id: string } | null;
+
+interface Props {
+  initialStats: Stats | null;
+  initialMatches: Match[];
+  initialDrafts: Draft[];
+  initialError: string | null;
+}
+
+function num(value: unknown): string {
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toLocaleString("en-US") : "0";
+}
+
+function shortDate(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { cache: "no-store" });
+  const type = res.headers.get("content-type") ?? "";
+  const body = type.includes("application/json") ? await res.json() : null;
+  if (!res.ok) {
+    throw new Error(body?.error ?? body?.detail ?? `Request failed (${res.status})`);
+  }
+  return body as T;
+}
+
+async function postJson<T>(url: string, payload: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {})
+  });
+  const type = res.headers.get("content-type") ?? "";
+  const body = type.includes("application/json") ? await res.json() : null;
+  if (!res.ok) {
+    throw new Error(body?.error ?? body?.detail ?? `Request failed (${res.status})`);
+  }
+  return body as T;
+}
+
+function verdictClasses(verdict?: string): string {
+  switch ((verdict ?? "").toLowerCase()) {
+    case "strong":
+      return "bg-emerald-100 text-emerald-800";
+    case "good":
+      return "bg-teal-100 text-teal-800";
+    case "maybe":
+      return "bg-amber-100 text-amber-800";
+    default:
+      return "bg-slate-100 text-slate-600";
+  }
+}
+
+function statusClasses(status?: string): string {
+  switch ((status ?? "").toLowerCase()) {
+    case "ready":
+      return "bg-blue-100 text-blue-700";
+    case "applied":
+    case "sent":
+      return "bg-emerald-100 text-emerald-800";
+    case "failed":
+      return "bg-red-100 text-red-700";
+    default:
+      return "bg-amber-100 text-amber-800";
+  }
+}
+
+function Badge({ label, className }: { label: string; className: string }) {
+  return (
+    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold capitalize ${className}`}>
+      {label}
+    </span>
+  );
+}
+
+function SkillTags({ value }: { value?: string }) {
+  const skills = (value ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (skills.length === 0) return <span className="text-sm text-slate-500">none recorded</span>;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {skills.map((skill) => (
+        <span key={skill} className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-600">
+          {skill}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function StatTile({
+  icon,
+  value,
+  label
+}: {
+  icon: React.ReactNode;
+  value: string;
+  label: string;
+}) {
+  return (
+    <li className="jx-stat rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <span className="mb-3 grid h-9 w-9 place-items-center rounded-xl bg-indigo-50 text-indigo-600">{icon}</span>
+      <span className="block text-2xl font-extrabold tracking-tight text-slate-900">{value}</span>
+      <span className="mt-0.5 block text-xs font-semibold text-slate-500">{label}</span>
+    </li>
+  );
+}
+
+function StepCard({
+  icon,
+  title,
+  children
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="jx-step rounded-2xl border border-white/90 bg-white/80 p-4 shadow-sm">
+      <span className="jx-step-icon mb-3 grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-indigo-600 to-teal-600 text-white shadow-lg">
+        {icon}
+      </span>
+      <h3 className="text-base font-bold text-slate-900">{title}</h3>
+      <p className="text-sm leading-relaxed text-slate-600">{children}</p>
+    </li>
+  );
+}
+
+export default function Dashboard({ initialStats, initialMatches, initialDrafts, initialError }: Props) {
+  const [stats, setStats] = useState<Stats | null>(initialStats);
+  const [matches, setMatches] = useState<Match[]>(initialMatches ?? []);
+  const [drafts, setDrafts] = useState<Draft[]>(initialDrafts ?? []);
+  const [error, setError] = useState<string | null>(initialError);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [modal, setModal] = useState<ModalState>(null);
+
+  const [verdict, setVerdict] = useState("");
+  const [minScore, setMinScore] = useState("");
+  const [matchQuery, setMatchQuery] = useState("");
+  const [visible, setVisible] = useState(50);
+  const [draftStatus, setDraftStatus] = useState("");
+  const [draftQuery, setDraftQuery] = useState("");
+
+  const pushToast = useCallback((message: string, kind: ToastItem["kind"] = "info") => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message, kind }]);
+    setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4600);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [nextStats, nextMatches, nextDrafts] = await Promise.all([
+        getJson<Stats>("/api/stats"),
+        getJson<Match[]>("/api/matches?limit=500"),
+        getJson<Draft[]>("/api/drafts")
+      ]);
+      setStats(nextStats);
+      setMatches(Array.isArray(nextMatches) ? nextMatches : []);
+      setDrafts(Array.isArray(nextDrafts) ? nextDrafts.slice().reverse() : []);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load data");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    setVisible(50);
+  }, [verdict, minScore, matchQuery]);
+
+  const filteredMatches = useMemo(() => {
+    const query = matchQuery.trim().toLowerCase();
+    const min = Number(minScore) || 0;
+    return matches.filter((m) => {
+      if (verdict && (m.verdict ?? "").toLowerCase() !== verdict) return false;
+      if (Number(m.score) < min) return false;
+      if (!query) return true;
+      const haystack = [m.title, m.company, m.matched_skills, m.apply_email].join(" ").toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [matches, matchQuery, verdict, minScore]);
+
+  const filteredDrafts = useMemo(() => {
+    const query = draftQuery.trim().toLowerCase();
+    return drafts.filter((d) => {
+      if (draftStatus && (d.status ?? "").toLowerCase() !== draftStatus) return false;
+      if (!query) return true;
+      const haystack = [d.company, d.title, d.to_email, d.subject].join(" ").toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [drafts, draftStatus, draftQuery]);
+
+  const copyText = useCallback(
+    async (value: string | undefined, label: string) => {
+      if (!value) {
+        pushToast("Nothing to copy.", "error");
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(value);
+        pushToast(`${label} copied.`, "ok");
+      } catch {
+        pushToast("Copy failed.", "error");
+      }
+    },
+    [pushToast]
+  );
+
+  const draftMatch = useCallback(
+    async (uid: string) => {
+      setBusy(`draft:${uid}`);
+      try {
+        await postJson("/api/draft", { uid, force: true });
+        pushToast("Draft created. Check the Drafts section.", "ok");
+        await refresh();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : "Draft failed", "error");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [pushToast, refresh]
+  );
+
+  const runAction = useCallback(
+    async (path: "/api/discover" | "/api/rescore", label: string, payload: unknown) => {
+      if (!window.confirm(`${label} runs on the server and can take several minutes. Continue?`)) return;
+      setBusy(label);
+      try {
+        const result = await postJson<{ notes?: string; new?: number; drafts?: number }>(path, payload);
+        const detail =
+          result?.notes ?? (result?.new != null ? `${result.new} new, ${result.drafts ?? 0} drafted` : "finished");
+        pushToast(`${label} finished: ${detail}`, "ok");
+        await refresh();
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : `${label} failed`, "error");
+      } finally {
+        setBusy(null);
+      }
+    },
+    [pushToast, refresh]
+  );
+
+  const activeMatch = modal?.type === "match" ? matches.find((m) => m.uid === modal.id) : undefined;
+  const activeDraft = modal?.type === "draft" ? drafts.find((d) => d.draft_id === modal.id) : undefined;
+  const slice = filteredMatches.slice(0, visible);
+  const verdicts = stats?.verdicts ?? {};
+
+  return (
+    <div className="jx-app flex min-h-screen flex-col">
+      <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-white/85 px-5 py-3 backdrop-blur">
+        <a href="#dashboard" className="flex items-center gap-2.5 font-extrabold tracking-tight text-slate-900">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-600 to-teal-600 text-white shadow-md">
+            <LogoIcon size={20} />
+          </span>
+          JobEXE
+        </a>
+        <nav className="ml-2 hidden gap-1 md:flex">
+          {[
+            ["#dashboard", "Dashboard"],
+            ["#how", "Matches"],
+            ["#drafts", "Drafts"]
+          ].map(([href, label]) => (
+            <a
+              key={href}
+              href={href}
+              className="rounded-full px-3 py-1.5 text-sm font-semibold text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-600"
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold ${
+              error ? "text-red-600" : "text-slate-600"
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${error ? "bg-red-500" : "bg-emerald-500"}`} />
+            {error ? "API error" : loading ? "Loading..." : "Connected"}
+          </span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            aria-label="Refresh data"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-500 hover:text-indigo-600"
+          >
+            <RefreshIcon size={18} />
+          </button>
+        </div>
+      </header>
+
+      {error ? (
+        <div className="flex items-center gap-3 border-b border-red-200 bg-red-50 px-5 py-3 text-sm font-semibold text-red-700">
+          <AlertIcon size={18} />
+          <span>{error}</span>
+        </div>
+      ) : null}
+
+      <main className="flex-1">
+        {/* 1st section: white */}
+        <section id="dashboard" className="bg-white px-5 py-14">
+          <div className="mx-auto grid max-w-6xl items-center gap-10 lg:grid-cols-[1.15fr_0.85fr]">
+            <div>
+              <p className="mb-3 inline-block rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold uppercase tracking-wide text-indigo-600">
+                Draft-only job pipeline
+              </p>
+              <h1 className="jx-h1 text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl">JobEXE</h1>
+              <h2 className="jx-h2 mt-2 text-2xl font-bold text-slate-900">What Is JobEXE</h2>
+              <p className="mt-3 max-w-xl leading-relaxed text-slate-600">
+                A zero-cost pipeline that discovers fresh postings, filters out noise, scores how well each one
+                fits, and writes a ready-to-send draft. It never sends anything - you review and apply yourself.
+              </p>
+              <div className="mt-6 flex flex-wrap gap-3">
+                <a href="#drafts" className="jx-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold">
+                  <FileIcon size={18} />
+                  Review drafts
+                </a>
+                <button
+                  type="button"
+                  disabled={busy === "Discover"}
+                  onClick={() => void runAction("/api/discover", "Discover", {})}
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600 disabled:opacity-50"
+                >
+                  <SearchIcon size={18} />
+                  {busy === "Discover" ? "Running..." : "Run discover"}
+                </button>
+              </div>
+            </div>
+
+            <ul className="grid grid-cols-2 gap-3">
+              <StatTile icon={<LayersIcon size={20} />} value={num(stats?.raw_jobs)} label="Raw jobs seen" />
+              <StatTile icon={<GaugeIcon size={20} />} value={num(stats?.matches)} label="Scored matches" />
+              <StatTile icon={<StarIcon size={20} />} value={num(verdicts.strong)} label="Strong matches" />
+              <StatTile icon={<FileIcon size={20} />} value={num(stats?.drafts_open ?? stats?.drafts)} label="Drafts ready" />
+            </ul>
+          </div>
+        </section>
+
+        {/* 2nd section: title-friendly gradient */}
+        <section id="how" className="border-y border-indigo-100 bg-gradient-to-b from-indigo-50 to-teal-50 px-5 py-14">
+          <div className="mx-auto max-w-6xl">
+            <h2 className="jx-h2 text-2xl font-bold text-slate-900">How JobEXE Works</h2>
+            <p className="mb-6 max-w-2xl leading-relaxed text-slate-600">
+              Four steps run on a schedule. The last one is always yours.
+            </p>
+            <ol className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StepCard icon={<SearchIcon size={22} />} title="Discover">
+                Fresh postings from free boards, ATS pages and public job groups, four times a day.
+              </StepCard>
+              <StepCard icon={<GaugeIcon size={22} />} title="Filter & score">
+                Banned sectors, old posts and duplicates are dropped. The rest get a fit score and verdict.
+              </StepCard>
+              <StepCard icon={<FileIcon size={22} />} title="Draft">
+                Strong matches get a tailored cover letter and CV. You can also tick any match to draft it.
+              </StepCard>
+              <StepCard icon={<SendIcon size={22} />} title="You apply">
+                Sending stays manual. Copy the draft, attach the CV, and submit it yourself.
+              </StepCard>
+            </ol>
+
+            <div className="rounded-3xl border border-slate-200 bg-white shadow-xl">
+              <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 p-5">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Best Matches to Draft</h3>
+                  <p className="text-sm text-slate-500">
+                    {filteredMatches.length} match{filteredMatches.length === 1 ? "" : "es"}
+                    {stats ? ` of ${num(stats.matches)}` : ""}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={verdict}
+                    onChange={(event) => setVerdict(event.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    aria-label="Filter by verdict"
+                  >
+                    <option value="">All verdicts</option>
+                    <option value="strong">Strong</option>
+                    <option value="good">Good</option>
+                    <option value="maybe">Maybe</option>
+                    <option value="skip">Skip</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={minScore}
+                    onChange={(event) => setMinScore(event.target.value)}
+                    placeholder="Min score"
+                    className="w-28 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    aria-label="Minimum score"
+                  />
+                  <input
+                    type="search"
+                    value={matchQuery}
+                    onChange={(event) => setMatchQuery(event.target.value)}
+                    placeholder="Search title, company or skill"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-64"
+                    aria-label="Search matches"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy === "Rescore"}
+                    onClick={() => void runAction("/api/rescore", "Rescore", { limit: 40 })}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600 disabled:opacity-50"
+                  >
+                    {busy === "Rescore" ? "Running..." : "Rescore"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                      <th className="px-5 py-3 font-semibold">Score</th>
+                      <th className="px-5 py-3 font-semibold">Role</th>
+                      <th className="px-5 py-3 font-semibold">Company</th>
+                      <th className="px-5 py-3 font-semibold">Verdict</th>
+                      <th className="px-5 py-3 font-semibold">Apply via</th>
+                      <th className="px-5 py-3 font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {slice.map((m) => (
+                      <tr key={m.uid} className="border-t border-slate-100 transition hover:bg-slate-50">
+                        <td className="px-5 py-3">
+                          <span className="inline-flex min-w-11 items-center justify-center rounded-lg bg-indigo-50 px-2 py-1 font-bold text-indigo-600">
+                            {Math.round(Number(m.score) || 0)}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 font-semibold text-slate-900">{m.title || "(no title)"}</td>
+                        <td className="px-5 py-3 text-slate-600">{m.company || "-"}</td>
+                        <td className="px-5 py-3">
+                          <Badge label={m.verdict || "unscored"} className={verdictClasses(m.verdict)} />
+                        </td>
+                        <td className="px-5 py-3 text-slate-600">
+                          {m.apply_email ? (
+                            <span title={m.apply_email}>{m.apply_email}</span>
+                          ) : m.url ? (
+                            <a
+                              href={m.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:underline"
+                            >
+                              Apply page <ExternalIcon size={14} />
+                            </a>
+                          ) : (
+                            m.apply_method || "-"
+                          )}
+                        </td>
+                        <td className="px-5 py-3">
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={busy === `draft:${m.uid}`}
+                              onClick={() => void draftMatch(m.uid)}
+                              className="jx-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+                            >
+                              {busy === `draft:${m.uid}` ? "Drafting..." : "Draft"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setModal({ type: "match", id: m.uid })}
+                              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                            >
+                              Details
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {filteredMatches.length === 0 ? (
+                <p className="px-5 py-6 text-center text-sm text-slate-500">No matches for these filters yet.</p>
+              ) : null}
+
+              {filteredMatches.length > visible ? (
+                <div className="flex justify-center p-4">
+                  <button
+                    type="button"
+                    onClick={() => setVisible((v) => v + 50)}
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                  >
+                    <ChevronIcon size={16} /> Load more
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </section>
+
+        {/* 3rd section: white */}
+        <section id="drafts" className="bg-white px-5 py-14">
+          <div className="mx-auto max-w-6xl">
+            <h2 className="jx-h2 text-2xl font-bold text-slate-900">How JobEXE Drafts Improve Your Applications</h2>
+            <p className="mb-6 max-w-2xl leading-relaxed text-slate-600">
+              Every draft uses only the facts in your profile, names the role and company, and keeps the wording the
+              ad asked for. Download the CV, copy the text, then send it.
+            </p>
+
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <select
+                value={draftStatus}
+                onChange={(event) => setDraftStatus(event.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                aria-label="Filter drafts by status"
+              >
+                <option value="">All statuses</option>
+                <option value="draft">Draft</option>
+                <option value="ready">Ready</option>
+                <option value="applied">Applied</option>
+                <option value="sent">Sent</option>
+                <option value="failed">Failed</option>
+              </select>
+              <input
+                type="search"
+                value={draftQuery}
+                onChange={(event) => setDraftQuery(event.target.value)}
+                placeholder="Search company, role or recipient"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-72"
+                aria-label="Search drafts"
+              />
+              <span className="text-sm text-slate-500">
+                {filteredDrafts.length} draft{filteredDrafts.length === 1 ? "" : "s"}
+              </span>
+            </div>
+
+            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredDrafts.map((d) => (
+                <li key={d.draft_id} className="jx-draft rounded-2xl border border-slate-200 bg-white p-4">
+                  <div className="mb-2 flex items-start justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-slate-900">{d.title || "(no title)"}</p>
+                      <p className="text-sm text-slate-600">{d.company || "-"}</p>
+                    </div>
+                    <Badge label={d.status || "draft"} className={statusClasses(d.status)} />
+                  </div>
+                  <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
+                    <span>Score {Math.round(Number(d.score) || 0)}</span>
+                    <span className="inline-flex items-center gap-1">
+                      <ClockIcon size={13} /> {shortDate(d.created_at)}
+                    </span>
+                    {d.to_email ? <span>To: {d.to_email}</span> : null}
+                  </div>
+                  {d.subject ? <p className="mb-3 line-clamp-2 text-sm text-slate-600">{d.subject}</p> : null}
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={`/api/cv/${encodeURIComponent(d.draft_id)}`}
+                      className="jx-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <DownloadIcon size={14} /> CV
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(d.subject, "Subject")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      <CopyIcon size={14} /> Subject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(d.to_email, "Recipient")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      <CopyIcon size={14} /> Recipient
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModal({ type: "draft", id: d.draft_id })}
+                      className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      Details
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {filteredDrafts.length === 0 ? (
+              <p className="rounded-2xl border border-dashed border-slate-300 px-5 py-8 text-center text-sm text-slate-500">
+                No drafts yet. Strong matches are drafted automatically; you can also draft any match above.
+              </p>
+            ) : null}
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-gradient-to-b from-white to-indigo-50 px-5 py-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-3 text-sm text-slate-600">
+          <p>JobEXE keeps sending manual. Drafts live in your Google Sheet; this page is only a viewer.</p>
+          <p className="text-slate-500">Token stays on the server. Nothing is sent from here.</p>
+        </div>
+      </footer>
+
+      {/* Detail modal */}
+      {modal && (activeMatch || activeDraft) ? (
+        <div className="fixed inset-0 z-50 grid place-items-center p-4">
+          <button
+            type="button"
+            aria-label="Close details"
+            onClick={() => setModal(null)}
+            className="absolute inset-0 bg-slate-900/45 backdrop-blur-sm"
+          />
+          <div className="relative max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <h3 className="text-lg font-bold text-slate-900">
+                {modal.type === "match" ? activeMatch?.title || "Match details" : activeDraft?.title || "Draft details"}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                aria-label="Close"
+                className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 text-slate-600 transition hover:border-indigo-500 hover:text-indigo-600"
+              >
+                <CloseIcon size={18} />
+              </button>
+            </div>
+
+            {activeMatch ? (
+              <div className="space-y-4">
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Score</dt>
+                    <dd className="font-semibold text-slate-900">{Math.round(Number(activeMatch.score) || 0)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Verdict</dt>
+                    <dd className="font-semibold capitalize text-slate-900">{activeMatch.verdict || "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Seniority</dt>
+                    <dd className="text-slate-900">{activeMatch.seniority || "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Apply via</dt>
+                    <dd className="break-words text-slate-900">{activeMatch.apply_email || activeMatch.apply_method || "-"}</dd>
+                  </div>
+                </dl>
+                <div>
+                  <h4 className="mb-1 text-sm font-bold text-slate-900">Matched skills</h4>
+                  <SkillTags value={activeMatch.matched_skills} />
+                </div>
+                <div>
+                  <h4 className="mb-1 text-sm font-bold text-slate-900">Missing skills</h4>
+                  <SkillTags value={activeMatch.missing_skills} />
+                </div>
+                {activeMatch.reason ? (
+                  <div>
+                    <h4 className="mb-1 text-sm font-bold text-slate-900">Why this score</h4>
+                    <p className="text-sm leading-relaxed text-slate-600">{activeMatch.reason}</p>
+                  </div>
+                ) : null}
+                {activeMatch.red_flags ? (
+                  <div>
+                    <h4 className="mb-1 text-sm font-bold text-slate-900">Red flags</h4>
+                    <p className="text-sm leading-relaxed text-slate-600">{activeMatch.red_flags}</p>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={busy === `draft:${activeMatch.uid}`}
+                    onClick={() => void draftMatch(activeMatch.uid)}
+                    className="jx-btn-primary rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50"
+                  >
+                    {busy === `draft:${activeMatch.uid}` ? "Drafting..." : "Draft this job"}
+                  </button>
+                  {activeMatch.url ? (
+                    <a
+                      href={activeMatch.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      Open posting <ExternalIcon size={15} />
+                    </a>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {activeDraft ? (
+              <div className="space-y-4">
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Status</dt>
+                    <dd className="font-semibold capitalize text-slate-900">{activeDraft.status || "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Score</dt>
+                    <dd className="font-semibold text-slate-900">{Math.round(Number(activeDraft.score) || 0)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Recipient</dt>
+                    <dd className="break-words text-slate-900">{activeDraft.to_email || "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Created</dt>
+                    <dd className="text-slate-900">{shortDate(activeDraft.created_at)}</dd>
+                  </div>
+                </dl>
+                <div>
+                  <h4 className="mb-1 text-sm font-bold text-slate-900">Subject</h4>
+                  <p className="text-sm text-slate-700">{activeDraft.subject || "-"}</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyText(activeDraft.subject, "Subject")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      <CopyIcon size={14} /> Subject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void copyText(activeDraft.body, "Draft body")}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
+                    >
+                      <CopyIcon size={14} /> Full draft
+                    </button>
+                    <a
+                      href={`/api/cv/${encodeURIComponent(activeDraft.draft_id)}`}
+                      className="jx-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                    >
+                      <DownloadIcon size={14} /> Download CV
+                    </a>
+                  </div>
+                </div>
+                <div>
+                  <h4 className="mb-1 text-sm font-bold text-slate-900">Cover letter</h4>
+                  <pre className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-800">
+                    {activeDraft.body || ""}
+                  </pre>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Toasts */}
+      <div className="fixed bottom-4 right-4 z-[60] flex max-w-sm flex-col gap-2">
+        {toasts.map((toast) => (
+          <div
+            key={toast.id}
+            className={`jx-toast rounded-xl px-3.5 py-2.5 text-sm font-semibold text-white shadow-lg ${
+              toast.kind === "error" ? "bg-red-600" : toast.kind === "ok" ? "bg-emerald-600" : "bg-slate-900"
+            }`}
+          >
+            {toast.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
