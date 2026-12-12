@@ -18,6 +18,9 @@ export interface Match {
   url?: string;
   verdict?: string;
   draft_it?: string;
+  location?: string;
+  remote?: string;
+  posted_at?: string;
 }
 
 export interface Draft {

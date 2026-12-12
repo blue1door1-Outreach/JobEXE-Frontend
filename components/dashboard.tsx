@@ -43,6 +43,16 @@ function shortDate(value?: string): string {
   return date.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
+function ageLabel(value?: string): string {
+  if (!value) return "-";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const days = Math.max(0, Math.floor((Date.now() - date.getTime()) / 86400000));
+  if (days <= 0) return "today";
+  if (days === 1) return "1d ago";
+  return `${days}d ago`;
+}
+
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: "no-store" });
   const type = res.headers.get("content-type") ?? "";
@@ -168,6 +178,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
   const [modal, setModal] = useState<ModalState>(null);
 
   const [verdict, setVerdict] = useState("");
+  const [onlyFit, setOnlyFit] = useState(true);
   const [minScore, setMinScore] = useState("");
   const [matchQuery, setMatchQuery] = useState("");
   const [visible, setVisible] = useState(50);
@@ -226,19 +237,20 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
 
   useEffect(() => {
     setVisible(50);
-  }, [verdict, minScore, matchQuery]);
+  }, [verdict, minScore, matchQuery, onlyFit]);
 
   const filteredMatches = useMemo(() => {
     const query = matchQuery.trim().toLowerCase();
     const min = Number(minScore) || 0;
     return matches.filter((m) => {
+      if (onlyFit && !["strong", "good"].includes((m.verdict ?? "").toLowerCase())) return false;
       if (verdict && (m.verdict ?? "").toLowerCase() !== verdict) return false;
       if (Number(m.score) < min) return false;
       if (!query) return true;
-      const haystack = [m.title, m.company, m.matched_skills, m.apply_email].join(" ").toLowerCase();
+      const haystack = [m.title, m.company, m.matched_skills, m.apply_email, m.location].join(" ").toLowerCase();
       return haystack.includes(query);
     });
-  }, [matches, matchQuery, verdict, minScore]);
+  }, [matches, matchQuery, verdict, minScore, onlyFit]);
 
   const filteredDrafts = useMemo(() => {
     const query = draftQuery.trim().toLowerCase();
@@ -427,6 +439,9 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                     {filteredMatches.length} match{filteredMatches.length === 1 ? "" : "es"}
                     {stats ? ` of ${num(stats.matches)}` : ""}
                   </p>
+                  <p className="text-xs text-slate-500">
+                    Fresh (&le;7 days) and reachable from Bangladesh.
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <select
@@ -441,6 +456,15 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                     <option value="maybe">Maybe</option>
                     <option value="skip">Skip</option>
                   </select>
+                  <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={onlyFit}
+                      onChange={(event) => setOnlyFit(event.target.checked)}
+                      className="h-4 w-4 accent-indigo-600"
+                    />
+                    Strong &amp; good only
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -478,7 +502,9 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                       <th className="px-5 py-3 font-semibold">Score</th>
                       <th className="px-5 py-3 font-semibold">Role</th>
                       <th className="px-5 py-3 font-semibold">Company</th>
+                      <th className="px-5 py-3 font-semibold">Location</th>
                       <th className="px-5 py-3 font-semibold">Verdict</th>
+                      <th className="px-5 py-3 font-semibold">Posted</th>
                       <th className="px-5 py-3 font-semibold">Apply via</th>
                       <th className="px-5 py-3 font-semibold">Actions</th>
                     </tr>
@@ -493,8 +519,12 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                         </td>
                         <td className="px-5 py-3 font-semibold text-slate-900">{m.title || "(no title)"}</td>
                         <td className="px-5 py-3 text-slate-600">{m.company || "-"}</td>
+                        <td className="px-5 py-3 text-slate-600">{m.location || "-"}</td>
                         <td className="px-5 py-3">
                           <Badge label={m.verdict || "unscored"} className={verdictClasses(m.verdict)} />
+                        </td>
+                        <td className="px-5 py-3 text-slate-600" title={m.posted_at || ""}>
+                          {ageLabel(m.posted_at)}
                         </td>
                         <td className="px-5 py-3 text-slate-600">
                           {m.apply_email ? (
