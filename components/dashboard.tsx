@@ -54,6 +54,53 @@ function ageLabel(value?: string): string {
   return `${days}d ago`;
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Fixed-format day label so the server and the browser render the same text. */
+function dayLabel(value?: string): string {
+  const text = (value ?? "").slice(0, 10);
+  const [year, month, day] = text.split("-").map(Number);
+  if (!year || !month || !day) return "";
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+function relativeAge(value?: string): string {
+  if (!value) return "";
+  const stamp = new Date(value).getTime();
+  if (!Number.isFinite(stamp)) return "";
+  const minutes = Math.max(0, Math.floor((Date.now() - stamp) / 60000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function LastScan({ value }: { value?: string }) {
+  // Relative text is client-only: computed during SSR it would differ from the
+  // first client render. Until the effect runs, show the deterministic date.
+  const [label, setLabel] = useState("");
+  useEffect(() => {
+    if (!value) {
+      setLabel("");
+      return;
+    }
+    const update = () => setLabel(relativeAge(value));
+    update();
+    const timer = setInterval(update, 60000);
+    return () => clearInterval(timer);
+  }, [value]);
+
+  if (!value) {
+    return <span className="font-semibold text-slate-600">Last scan: not recorded yet</span>;
+  }
+  return (
+    <span className="font-semibold text-slate-600" title={value}>
+      Last scan: {label || dayLabel(value)}
+    </span>
+  );
+}
+
 const TITLE_KEYWORDS = [
   "frontend", "front end", "front-end",
   "backend", "back end", "back-end",
@@ -408,7 +455,12 @@ function SourcePanel({
                       <span
                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.enabled ? "bg-emerald-500" : "bg-slate-300"}`}
                       />
-                      <span className="min-w-0 flex-1 truncate font-semibold">{s.label}</span>
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <span className="block truncate font-semibold">{s.label}</span>
+                        <span className="block truncate text-[10px] font-medium text-slate-400">
+                          {s.last_seen ? `last new ${dayLabel(s.last_seen)}` : "no new yet"}
+                        </span>
+                      </span>
                       <span className="shrink-0 tabular-nums text-slate-400">
                         {s.matches > 0 ? `${num(s.matches)} kept` : s.raw_jobs > 0 ? `${num(s.raw_jobs)} seen` : "new"}
                       </span>
@@ -569,7 +621,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
   );
 
   const runAction = useCallback(
-    async (path: "/api/discover" | "/api/rescore", label: string, payload: unknown) => {
+    async (path: "/api/rescore", label: string, payload: unknown) => {
       if (!window.confirm(`${label} runs on the server and can take several minutes. Continue?`)) return;
       setBusy(label);
       try {
@@ -657,6 +709,9 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                 A zero-cost pipeline that discovers fresh postings, filters out noise, scores how well each one
                 fits, and writes a ready-to-send draft. It never sends anything - you review and apply yourself.
               </p>
+              <p className="mt-3 text-sm text-slate-500">
+                The backend scans four times a day; this page only reads the result. <LastScan value={stats?.last_scan} />
+              </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <a href="#drafts" className="jx-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold">
                   <FileIcon size={18} />
@@ -664,12 +719,12 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                 </a>
                 <button
                   type="button"
-                  disabled={busy === "Discover"}
-                  onClick={() => void runAction("/api/discover", "Discover", {})}
+                  disabled={loading}
+                  onClick={() => void refresh()}
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600 disabled:opacity-50"
                 >
-                  <SearchIcon size={18} />
-                  {busy === "Discover" ? "Running..." : "Run discover"}
+                  <RefreshIcon size={18} />
+                  {loading ? "Refreshing..." : "Refresh data"}
                 </button>
               </div>
             </div>

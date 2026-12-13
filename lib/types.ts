@@ -49,6 +49,7 @@ export interface Stats {
   matches: number;
   drafts: number;
   drafts_open: number;
+  last_scan?: string;
   verdicts: Partial<Record<Verdict, number>>;
   sources?: SourceSummary[];
   source_groups?: SourceGroup[];
