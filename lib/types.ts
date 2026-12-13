@@ -15,6 +15,9 @@ export interface Match {
   red_flags?: string;
   title?: string;
   company?: string;
+  source?: string;
+  source_name?: string;
+  source_label?: string;
   url?: string;
   verdict?: string;
   draft_it?: string;
@@ -47,6 +50,26 @@ export interface Stats {
   drafts: number;
   drafts_open: number;
   verdicts: Partial<Record<Verdict, number>>;
+  sources?: SourceSummary[];
+  source_groups?: SourceGroup[];
+}
+
+export interface SourceSummary {
+  name: string;
+  label: string;
+  group: string;
+  home?: string;
+  note?: string;
+  enabled: boolean;
+  raw_jobs: number;
+  matches: number;
+  shortlisted: number;
+  last_seen?: string;
+}
+
+export interface SourceGroup {
+  name: string;
+  label: string;
 }
 
 export interface RunResult {

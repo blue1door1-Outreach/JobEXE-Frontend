@@ -12,6 +12,7 @@ import {
   ExternalIcon,
   FileIcon,
   GaugeIcon,
+  GlobeIcon,
   LayersIcon,
   LogoIcon,
   RefreshIcon,
@@ -19,7 +20,7 @@ import {
   SendIcon,
   StarIcon
 } from "@/components/icons";
-import type { Draft, Match, Stats } from "@/lib/types";
+import type { Draft, Match, SourceSummary, Stats } from "@/lib/types";
 
 type ToastItem = { id: number; message: string; kind: "ok" | "error" | "info" };
 type ModalState = { type: "match"; id: string } | { type: "draft"; id: string } | null;
@@ -81,6 +82,17 @@ function isLocalMatch(match: Match): boolean {
   if (match.work_mode) return match.work_mode === "local";
   const location = (match.location ?? "").toLowerCase();
   return LOCAL_PLACES.some((place) => location.includes(place));
+}
+
+/** Catalog name for the filter; the API already folds `ats:*` and `google_jobs:*`. */
+function sourceBase(match: Match): string {
+  return match.source_name || (match.source ?? "").split(":")[0];
+}
+
+function matchSourceLabel(match: Match): string {
+  if (match.source_label) return match.source_label;
+  const raw = (match.source ?? "").trim();
+  return raw ? raw.replace(/_/g, " ") : "";
 }
 
 async function getJson<T>(url: string): Promise<T> {
@@ -235,7 +247,15 @@ function MatchTable({
                 </span>
               </td>
               <td className="px-5 py-3 font-semibold text-slate-900">{m.title || "(no title)"}</td>
-              <td className="px-5 py-3 text-slate-600">{m.company || "-"}</td>
+              <td className="px-5 py-3 text-slate-600">
+                <span className="block">{m.company || "-"}</span>
+                {matchSourceLabel(m) ? (
+                  <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+                    <GlobeIcon size={11} />
+                    {matchSourceLabel(m)}
+                  </span>
+                ) : null}
+              </td>
               <td className="px-5 py-3 text-slate-600">{m.location || "-"}</td>
               <td className="px-5 py-3">
                 <Badge label={m.verdict || "unscored"} className={verdictClasses(m.verdict)} />
@@ -321,6 +341,92 @@ function MatchGroup({
   );
 }
 
+function SourcePanel({
+  sources,
+  groups,
+  active,
+  onSelect
+}: {
+  sources: SourceSummary[];
+  groups: { name: string; label: string }[];
+  active: string;
+  onSelect: (name: string) => void;
+}) {
+  const visible = sources.filter((s) => s.raw_jobs > 0 || s.enabled);
+  if (visible.length === 0) return null;
+  const order = groups.length
+    ? groups
+    : [
+        { name: "local", label: "Dhaka & Bangladesh" },
+        { name: "international", label: "International remote" },
+        { name: "ats", label: "Company ATS boards" },
+        { name: "social", label: "Groups & alerts" },
+        { name: "other", label: "Other" }
+      ];
+  const enabledCount = visible.filter((s) => s.enabled).length;
+
+  return (
+    <div id="sources" className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-bold text-slate-900">Where JobEXE Finds Jobs</h3>
+          <p className="text-sm text-slate-500">
+            One catalog feeds the pipeline and this page, so names and counts never drift apart.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {enabledCount} enabled
+          </span>
+          <span className="h-1 w-1 rounded-full bg-slate-300" />
+          <span>{visible.length} sources</span>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {order.map((group) => {
+          const rows = visible.filter((s) => s.group === group.name);
+          if (rows.length === 0) return null;
+          return (
+            <div key={group.name} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+              <p className="mb-2 text-xs font-bold uppercase tracking-wide text-slate-500">{group.label}</p>
+              <ul className="space-y-1.5">
+                {rows.map((s) => (
+                  <li key={s.name}>
+                    <button
+                      type="button"
+                      onClick={() => onSelect(active === s.name ? "" : s.name)}
+                      aria-pressed={active === s.name}
+                      title={s.note || s.label}
+                      className={`flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs transition ${
+                        active === s.name
+                          ? "border-indigo-300 bg-white text-indigo-700 shadow-sm"
+                          : "border-transparent bg-white/80 text-slate-600 hover:border-slate-200 hover:bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.enabled ? "bg-emerald-500" : "bg-slate-300"}`}
+                      />
+                      <span className="min-w-0 flex-1 truncate font-semibold">{s.label}</span>
+                      <span className="shrink-0 tabular-nums text-slate-400">
+                        {s.matches > 0 ? `${num(s.matches)} kept` : s.raw_jobs > 0 ? `${num(s.raw_jobs)} seen` : "new"}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">
+        Pick a source to filter the matches above. A grey dot means the adapter is configured but switched off.
+      </p>
+    </div>
+  );
+}
+
 export default function Dashboard({ initialStats, initialMatches, initialDrafts, initialError }: Props) {
   const [stats, setStats] = useState<Stats | null>(initialStats);
   const [matches, setMatches] = useState<Match[]>(initialMatches ?? []);
@@ -335,6 +441,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
   const [onlyFit, setOnlyFit] = useState(true);
   const [minScore, setMinScore] = useState("");
   const [matchQuery, setMatchQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
   const [visible, setVisible] = useState(50);
   const [draftStatus, setDraftStatus] = useState("");
   const [draftQuery, setDraftQuery] = useState("");
@@ -391,7 +498,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
 
   useEffect(() => {
     setVisible(50);
-  }, [verdict, minScore, matchQuery, onlyFit]);
+  }, [verdict, minScore, matchQuery, onlyFit, sourceFilter]);
 
   const filteredMatches = useMemo(() => {
     const query = matchQuery.trim().toLowerCase();
@@ -400,12 +507,15 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
       if (!hasWantedTitle(m.title)) return false;
       if (onlyFit && !["strong", "good"].includes((m.verdict ?? "").toLowerCase())) return false;
       if (verdict && (m.verdict ?? "").toLowerCase() !== verdict) return false;
+      if (sourceFilter && sourceBase(m) !== sourceFilter) return false;
       if (Number(m.score) < min) return false;
       if (!query) return true;
-      const haystack = [m.title, m.company, m.matched_skills, m.apply_email, m.location].join(" ").toLowerCase();
+      const haystack = [m.title, m.company, m.matched_skills, m.apply_email, m.location, matchSourceLabel(m)]
+        .join(" ")
+        .toLowerCase();
       return haystack.includes(query);
     });
-  }, [matches, matchQuery, verdict, minScore, onlyFit]);
+  }, [matches, matchQuery, verdict, minScore, onlyFit, sourceFilter]);
 
   const localMatches = useMemo(() => filteredMatches.filter(isLocalMatch), [filteredMatches]);
   const remoteMatches = useMemo(() => filteredMatches.filter((m) => !isLocalMatch(m)), [filteredMatches]);
@@ -494,6 +604,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
           {[
             ["#dashboard", "Dashboard"],
             ["#how", "Matches"],
+            ["#sources", "Sources"],
             ["#drafts", "Drafts"]
           ].map(([href, label]) => (
             <a
@@ -623,6 +734,21 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                     <option value="maybe">Maybe</option>
                     <option value="skip">Skip</option>
                   </select>
+                  <select
+                    value={sourceFilter}
+                    onChange={(event) => setSourceFilter(event.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    aria-label="Filter by source"
+                  >
+                    <option value="">All sources</option>
+                    {(stats?.sources ?? [])
+                      .filter((s) => s.matches > 0)
+                      .map((s) => (
+                        <option key={s.name} value={s.name}>
+                          {s.label} ({s.matches})
+                        </option>
+                      ))}
+                  </select>
                   <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
                     <input
                       type="checkbox"
@@ -693,6 +819,13 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                 </div>
               ) : null}
             </div>
+
+            <SourcePanel
+              sources={stats?.sources ?? []}
+              groups={stats?.source_groups ?? []}
+              active={sourceFilter}
+              onSelect={setSourceFilter}
+            />
           </div>
         </section>
 
@@ -846,6 +979,10 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                   <div>
                     <dt className="text-xs uppercase tracking-wide text-slate-500">Deadline</dt>
                     <dd className="text-slate-900">{activeMatch.deadline ? shortDate(activeMatch.deadline) : "-"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Source</dt>
+                    <dd className="text-slate-900">{matchSourceLabel(activeMatch) || "-"}</dd>
                   </div>
                 </dl>
                 <div>
