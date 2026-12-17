@@ -71,6 +71,14 @@ export interface SourceSummary {
   last_seen?: string;
 }
 
+export interface CompanySummary {
+  name: string;
+  domain: string;
+  careers: string;
+  verified: boolean;
+  jobs: number;
+}
+
 export interface SourceGroup {
   name: string;
   label: string;

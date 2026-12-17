@@ -20,7 +20,7 @@ import {
   SendIcon,
   StarIcon
 } from "@/components/icons";
-import type { Draft, Match, SourceSummary, Stats } from "@/lib/types";
+import type { CompanySummary, Draft, Match, SourceSummary, Stats } from "@/lib/types";
 
 type ToastItem = { id: number; message: string; kind: "ok" | "error" | "info" };
 type ModalState = { type: "match"; id: string } | { type: "draft"; id: string } | null;
@@ -201,11 +201,15 @@ function Badge({ label, className }: { label: string; className: string }) {
   );
 }
 
-function SkillTags({ value }: { value?: string }) {
-  const skills = (value ?? "")
+function skillList(value?: string): string[] {
+  return (value ?? "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function SkillTags({ value }: { value?: string }) {
+  const skills = skillList(value);
   if (skills.length === 0) return <span className="text-sm text-slate-500">none recorded</span>;
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -479,10 +483,108 @@ function SourcePanel({
   );
 }
 
+function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
+  const [query, setQuery] = useState("");
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return companies;
+    return companies.filter((company) =>
+      [company.name, company.domain, company.careers].join(" ").toLowerCase().includes(q)
+    );
+  }, [companies, query]);
+
+  if (companies.length === 0) return null;
+  const withJobs = companies.filter((company) => company.jobs > 0).length;
+
+  return (
+    <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-bold text-slate-900">Bangladesh tech companies</h3>
+          <p className="text-sm text-slate-500">
+            {companies.length} curated companies · {withJobs} with jobs in the pipeline
+          </p>
+        </div>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search companies"
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-64"
+          aria-label="Search companies"
+        />
+      </div>
+      <div className="mt-4 max-h-96 overflow-auto rounded-xl border border-slate-100">
+        <table className="w-full text-left text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="px-4 py-2 font-semibold">Company</th>
+              <th className="px-4 py-2 font-semibold">Domain</th>
+              <th className="px-4 py-2 font-semibold">Jobs</th>
+              <th className="px-4 py-2 font-semibold">Careers</th>
+            </tr>
+          </thead>
+          <tbody>
+            {filtered.map((company) => (
+              <tr key={company.name} className="border-t border-slate-100">
+                <td className="px-4 py-2 font-semibold text-slate-800">
+                  {company.name}
+                  {company.verified ? (
+                    <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-600">
+                      verified
+                    </span>
+                  ) : null}
+                </td>
+                <td className="px-4 py-2 text-slate-500">
+                  {company.domain ? (
+                    <a
+                      href={`https://${company.domain}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:text-indigo-600"
+                    >
+                      {company.domain}
+                    </a>
+                  ) : (
+                    "-"
+                  )}
+                </td>
+                <td className="px-4 py-2 tabular-nums">
+                  <span className={company.jobs > 0 ? "font-bold text-emerald-600" : "text-slate-400"}>
+                    {company.jobs}
+                  </span>
+                </td>
+                <td className="px-4 py-2">
+                  {company.careers ? (
+                    <a
+                      href={company.careers}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold text-indigo-600 hover:text-indigo-800"
+                    >
+                      open
+                    </a>
+                  ) : (
+                    "-"
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {filtered.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500">No company matches that search.</p>
+      ) : null}
+    </div>
+  );
+}
+
 export default function Dashboard({ initialStats, initialMatches, initialDrafts, initialError }: Props) {
   const [stats, setStats] = useState<Stats | null>(initialStats);
   const [matches, setMatches] = useState<Match[]>(initialMatches ?? []);
   const [drafts, setDrafts] = useState<Draft[]>(initialDrafts ?? []);
+  const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -494,6 +596,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
   const [minScore, setMinScore] = useState("");
   const [matchQuery, setMatchQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
+  const [skillFilter, setSkillFilter] = useState<string[]>([]);
   const [visible, setVisible] = useState(50);
   const [draftStatus, setDraftStatus] = useState("");
   const [draftQuery, setDraftQuery] = useState("");
@@ -509,9 +612,10 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
     const results = await Promise.allSettled([
       withStats ? getJson<Stats>("/api/stats") : Promise.resolve(null),
       getJson<Match[]>("/api/matches?limit=500"),
-      getJson<Draft[]>("/api/drafts")
+      getJson<Draft[]>("/api/drafts"),
+      getJson<CompanySummary[]>("/api/companies")
     ]);
-    const [s, m, d] = results;
+    const [s, m, d, c] = results;
     let succeeded = 0;
     if (s.status === "fulfilled" && s.value) {
       setStats(s.value);
@@ -525,6 +629,10 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
     }
     if (d.status === "fulfilled") {
       setDrafts(Array.isArray(d.value) ? d.value.slice().reverse() : []);
+      succeeded += 1;
+    }
+    if (c.status === "fulfilled") {
+      setCompanies(Array.isArray(c.value) ? c.value : []);
       succeeded += 1;
     }
     const failures = results.filter(
@@ -550,7 +658,25 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
 
   useEffect(() => {
     setVisible(50);
-  }, [verdict, minScore, matchQuery, onlyFit, sourceFilter]);
+  }, [verdict, minScore, matchQuery, onlyFit, sourceFilter, skillFilter]);
+
+  const allSkills = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const match of matches) {
+      for (const skill of skillList(match.matched_skills)) {
+        counts.set(skill, (counts.get(skill) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([name, count]) => ({ name, count }));
+  }, [matches]);
+
+  const toggleSkill = useCallback((skill: string) => {
+    setSkillFilter((current) =>
+      current.includes(skill) ? current.filter((value) => value !== skill) : [...current, skill]
+    );
+  }, []);
 
   const filteredMatches = useMemo(() => {
     const query = matchQuery.trim().toLowerCase();
@@ -561,13 +687,17 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
       if (verdict && (m.verdict ?? "").toLowerCase() !== verdict) return false;
       if (sourceFilter && sourceBase(m) !== sourceFilter) return false;
       if (Number(m.score) < min) return false;
+      if (skillFilter.length > 0) {
+        const have = new Set(skillList(m.matched_skills).map((s) => s.toLowerCase()));
+        if (!skillFilter.every((skill) => have.has(skill.toLowerCase()))) return false;
+      }
       if (!query) return true;
       const haystack = [m.title, m.company, m.matched_skills, m.apply_email, m.location, matchSourceLabel(m)]
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [matches, matchQuery, verdict, minScore, onlyFit, sourceFilter]);
+  }, [matches, matchQuery, verdict, minScore, onlyFit, sourceFilter, skillFilter]);
 
   const localMatches = useMemo(() => filteredMatches.filter(isLocalMatch), [filteredMatches]);
   const remoteMatches = useMemo(() => filteredMatches.filter((m) => !isLocalMatch(m)), [filteredMatches]);
@@ -804,6 +934,55 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                         </option>
                       ))}
                   </select>
+                  <details className="relative [&>summary::-webkit-details-marker]:hidden">
+                    <summary className="cursor-pointer list-none rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                      Skills{skillFilter.length ? ` (${skillFilter.length})` : ""}
+                    </summary>
+                    <div className="absolute right-0 z-30 mt-2 max-h-72 w-64 overflow-auto rounded-xl border border-slate-200 bg-white p-3 shadow-2xl">
+                      <p className="mb-2 text-xs text-slate-500">
+                        Jobs must have every selected skill.
+                      </p>
+                      {allSkills.length === 0 ? (
+                        <p className="text-sm text-slate-500">No skills recorded yet.</p>
+                      ) : (
+                        allSkills.slice(0, 60).map(({ name, count }) => (
+                          <label
+                            key={name}
+                            className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-slate-50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={skillFilter.includes(name)}
+                              onChange={() => toggleSkill(name)}
+                              className="h-4 w-4 accent-indigo-600"
+                            />
+                            <span className="flex-1 truncate text-slate-700">{name}</span>
+                            <span className="text-xs text-slate-400">{count}</span>
+                          </label>
+                        ))
+                      )}
+                      {skillFilter.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setSkillFilter([])}
+                          className="mt-2 w-full rounded-lg border border-slate-200 px-2 py-1 text-xs font-semibold text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600"
+                        >
+                          Clear skills
+                        </button>
+                      ) : null}
+                    </div>
+                  </details>
+                  {skillFilter.map((skill) => (
+                    <button
+                      key={skill}
+                      type="button"
+                      onClick={() => toggleSkill(skill)}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                      aria-label={`Remove ${skill} filter`}
+                    >
+                      {skill} <span aria-hidden="true">&times;</span>
+                    </button>
+                  ))}
                   <label className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700">
                     <input
                       type="checkbox"
@@ -881,6 +1060,8 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
               active={sourceFilter}
               onSelect={setSourceFilter}
             />
+
+            <CompaniesPanel companies={companies} />
           </div>
         </section>
 
