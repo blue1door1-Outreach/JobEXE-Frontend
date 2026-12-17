@@ -1039,7 +1039,27 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
                     <dt className="text-xs uppercase tracking-wide text-slate-500">Source</dt>
                     <dd className="text-slate-900">{matchSourceLabel(activeMatch) || "-"}</dd>
                   </div>
+                  <div>
+                    <dt className="text-xs uppercase tracking-wide text-slate-500">Verified</dt>
+                    <dd className="text-slate-900">
+                      {activeMatch.link_status === "live"
+                        ? "apply link live"
+                        : activeMatch.link_status === "dead"
+                          ? "apply link is gone"
+                          : activeMatch.link_status === "error"
+                            ? "could not check the link"
+                            : "not checked"}
+                      {activeMatch.eligibility === "gaps" ? " - gaps in requirements" : ""}
+                      {activeMatch.eligibility === "ineligible" ? " - not eligible" : ""}
+                    </dd>
+                  </div>
                 </dl>
+                {activeMatch.requirement_notes ? (
+                  <div>
+                    <h4 className="mb-1 text-sm font-bold text-slate-900">What the ad asks</h4>
+                    <p className="text-sm leading-relaxed text-slate-600">{activeMatch.requirement_notes}</p>
+                  </div>
+                ) : null}
                 <div>
                   <h4 className="mb-1 text-sm font-bold text-slate-900">Matched skills</h4>
                   <SkillTags value={activeMatch.matched_skills} />

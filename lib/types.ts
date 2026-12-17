@@ -26,6 +26,9 @@ export interface Match {
   posted_at?: string;
   work_mode?: string;
   deadline?: string;
+  eligibility?: string;
+  requirement_notes?: string;
+  link_status?: string;
 }
 
 export interface Draft {
