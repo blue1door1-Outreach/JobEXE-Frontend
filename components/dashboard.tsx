@@ -708,7 +708,7 @@ function CompaniesPanel({
             {num(companies.length)} companies &middot; {hiringCount} verified hiring &middot; {partialCount} partial /
             watchlist &middot; {num(totalOpenings)} live non-intern openings &middot; {withJobs} with pipeline jobs (
             {num(totalJobs)}) &middot; {withArea} with a Dhaka area
-            {checkedDates ? ` \u00b7 checked ${checkedDates}` : ""}
+            {checkedDates ? ` \u00b7 checked ${checkedDates}` : ""} &middot; sites refresh every 7 days
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1348,7 +1348,8 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
                     {stats ? ` of ${num(stats.matches)}` : ""}
                   </p>
                   <p className="text-xs text-slate-500">
-                    Fresh (&le;7 days) and reachable from Bangladesh.
+                    Fresh (&le;7 days) and reachable from Bangladesh. Local jobs refresh 4x/day; postings older than 7
+                    days are retired.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
