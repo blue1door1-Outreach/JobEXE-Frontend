@@ -111,6 +111,13 @@ a {
   transform: translateY(-2px);
 }
 
+/* Long company directory: keep all rows in the DOM but let the browser skip
+   off-screen layout work so the full local list stays responsive. */
+.jx-company-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
+}
+
 /* Toasts */
 .jx-toast {
   animation: jx-toast-in 0.28s ease both;

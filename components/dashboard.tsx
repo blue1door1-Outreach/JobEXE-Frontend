@@ -27,6 +27,7 @@ type ModalState = { type: "match"; id: string } | { type: "draft"; id: string } 
 
 interface Props {
   initialStats: Stats | null;
+  initialCompanies?: CompanySummary[];
   initialMatches: Match[];
   initialDrafts: Draft[];
   initialError: string | null;
@@ -497,6 +498,13 @@ const COMPANY_STATUS_CLASSES: Record<string, string> = {
   blocked: "bg-rose-50 text-rose-700"
 };
 
+const COMPANY_TIER_ORDER: Record<string, number> = {
+  hiring: 0,
+  careers_page: 1,
+  site_only: 2,
+  blocked: 3
+};
+
 function companyStatus(company: CompanySummary): string {
   return (company.status || (company.verified ? "hiring" : "site_only")).toLowerCase();
 }
@@ -506,9 +514,9 @@ function companyBadge(company: CompanySummary): string {
     case "hiring":
       return "verified";
     case "careers_page":
-      return "partial · careers";
+      return "partial \u00b7 careers";
     case "blocked":
-      return "partial · blocked";
+      return "partial \u00b7 blocked";
     case "site_only":
       return "site only";
     default:
@@ -516,15 +524,21 @@ function companyBadge(company: CompanySummary): string {
   }
 }
 
-function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
+function CompaniesPanel({
+  companies,
+  areas = []
+}: {
+  companies: CompanySummary[];
+  areas?: string[];
+}) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [areaFilter, setAreaFilter] = useState("");
-  const [visible, setVisible] = useState(40);
-
-  useEffect(() => {
-    setVisible(40);
-  }, [query, statusFilter, areaFilter]);
+  const [minOpenings, setMinOpenings] = useState("");
+  const [minJobs, setMinJobs] = useState("");
+  const [careersFilter, setCareersFilter] = useState("");
+  const [socialFilter, setSocialFilter] = useState("");
+  const [sortBy, setSortBy] = useState("tier");
 
   const statusCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -535,22 +549,54 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
     return counts;
   }, [companies]);
 
-  const companyAreas = useMemo(() => {
+  const areaCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const company of companies) {
       const area = (company.area ?? "").trim();
       if (area) counts.set(area, (counts.get(area) ?? 0) + 1);
     }
-    return [...counts.entries()]
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([name, count]) => ({ name, count }));
+    return counts;
   }, [companies]);
+
+  const companyAreas = useMemo(() => {
+    const order = new Map(areas.map((area, index) => [area, index]));
+    return [...areaCounts.entries()]
+      .sort((a, b) => {
+        const ai = order.get(a[0]) ?? 999;
+        const bi = order.get(b[0]) ?? 999;
+        return ai - bi || a[0].localeCompare(b[0]);
+      })
+      .map(([name, count]) => ({ name, count }));
+  }, [areaCounts, areas]);
+
+  const withArea = useMemo(
+    () => companies.filter((company) => (company.area ?? "").trim()).length,
+    [companies]
+  );
+  const withoutArea = companies.length - withArea;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const minimumOpenings = Number(minOpenings) || 0;
+    const minimumJobs = Number(minJobs) || 0;
     return companies.filter((company) => {
-      if (statusFilter && companyStatus(company) !== statusFilter) return false;
-      if (areaFilter && (company.area ?? "") !== areaFilter) return false;
+      const status = companyStatus(company);
+      if (statusFilter && status !== statusFilter) return false;
+      const area = (company.area ?? "").trim();
+      if (areaFilter === "__dhaka__") {
+        if (!area) return false;
+      } else if (areaFilter === "__none__") {
+        if (area) return false;
+      } else if (areaFilter && area !== areaFilter) {
+        return false;
+      }
+      if (minimumOpenings && (company.openings ?? 0) < minimumOpenings) return false;
+      if (minimumJobs && (company.jobs ?? 0) < minimumJobs) return false;
+      if (careersFilter === "yes" && !company.careers) return false;
+      if (careersFilter === "no" && company.careers) return false;
+      const socialCount = Object.values(company.social ?? {}).filter(Boolean).length;
+      if (socialFilter === "yes" && socialCount === 0) return false;
+      if (socialFilter === "no" && socialCount > 0) return false;
       if (!q) return true;
       const social = Object.values(company.social ?? {}).join(" ");
       return [
@@ -566,75 +612,238 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
         .toLowerCase()
         .includes(q);
     });
-  }, [companies, query, statusFilter, areaFilter]);
+  }, [companies, query, statusFilter, areaFilter, minOpenings, minJobs, careersFilter, socialFilter]);
 
-  if (companies.length === 0) return null;
+  const sorted = useMemo(() => {
+    const rows = [...filtered];
+    rows.sort((a, b) => {
+      switch (sortBy) {
+        case "openings":
+          return (
+            (b.openings ?? 0) - (a.openings ?? 0) ||
+            (b.jobs ?? 0) - (a.jobs ?? 0) ||
+            a.name.localeCompare(b.name)
+          );
+        case "jobs":
+          return (
+            (b.jobs ?? 0) - (a.jobs ?? 0) ||
+            (b.openings ?? 0) - (a.openings ?? 0) ||
+            a.name.localeCompare(b.name)
+          );
+        case "name":
+          return a.name.localeCompare(b.name);
+        case "area":
+          return (
+            (a.area ?? "zzzz").localeCompare(b.area ?? "zzzz") ||
+            a.name.localeCompare(b.name)
+          );
+        default:
+          return (
+            (COMPANY_TIER_ORDER[companyStatus(a)] ?? 9) -
+              (COMPANY_TIER_ORDER[companyStatus(b)] ?? 9) ||
+            (b.openings ?? 0) - (a.openings ?? 0) ||
+            (b.jobs ?? 0) - (a.jobs ?? 0) ||
+            a.name.localeCompare(b.name)
+          );
+      }
+    });
+    return rows;
+  }, [filtered, sortBy]);
+
+  const activeFilters = [
+    query.trim(),
+    statusFilter,
+    areaFilter,
+    minOpenings,
+    minJobs,
+    careersFilter,
+    socialFilter
+  ].filter(Boolean).length;
+
+  const clearFilters = () => {
+    setQuery("");
+    setStatusFilter("");
+    setAreaFilter("");
+    setMinOpenings("");
+    setMinJobs("");
+    setCareersFilter("");
+    setSocialFilter("");
+    setSortBy("tier");
+  };
+
+  if (companies.length === 0) {
+    return (
+      <div id="companies" className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
+        <h3 className="text-lg font-bold text-slate-900">Bangladesh tech companies</h3>
+        <p className="mt-2 text-sm text-slate-500">
+          Company directory is loading. If this stays empty, press Refresh data.
+        </p>
+      </div>
+    );
+  }
+
   const withJobs = companies.filter((company) => company.jobs > 0).length;
+  const totalJobs = companies.reduce((total, company) => total + (company.jobs ?? 0), 0);
   const totalOpenings = companies.reduce((total, company) => total + (company.openings ?? 0), 0);
   const hiringCount = statusCounts.get("hiring") ?? 0;
   const partialCount = companies.length - hiringCount;
   const checkedDates = Array.from(
     new Set(companies.map((company) => company.checked_at).filter(Boolean))
   ).join(", ");
-  const shown = filtered.slice(0, visible);
 
   return (
-    <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
+    <div id="companies" className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h3 className="text-lg font-bold text-slate-900">Bangladesh tech companies</h3>
           <p className="text-sm text-slate-500">
-            {hiringCount} verified hiring · {partialCount} partial / watchlist · {totalOpenings} live non-intern openings
-            {checkedDates ? ` · checked ${checkedDates}` : ""} · {withJobs} with jobs in the pipeline
+            {num(companies.length)} companies &middot; {hiringCount} verified hiring &middot; {partialCount} partial /
+            watchlist &middot; {num(totalOpenings)} live non-intern openings &middot; {withJobs} with pipeline jobs (
+            {num(totalJobs)}) &middot; {withArea} with a Dhaka area
+            {checkedDates ? ` \u00b7 checked ${checkedDates}` : ""}
           </p>
         </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        {activeFilters > 0 ? (
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600"
+          >
+            Clear filters ({activeFilters})
+          </button>
+        ) : null}
+      </div>
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400 sm:col-span-2">
+          Search
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search company, domain, area or address"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Search companies"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Verification tier
           <select
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
             aria-label="Filter companies by verification tier"
           >
             <option value="">All tiers ({companies.length})</option>
             <option value="hiring">Verified hiring ({hiringCount})</option>
             <option value="careers_page">
-              Careers page · partial ({statusCounts.get("careers_page") ?? 0})
+              Careers page - partial ({statusCounts.get("careers_page") ?? 0})
             </option>
             <option value="site_only">Site only ({statusCounts.get("site_only") ?? 0})</option>
             <option value="blocked">
-              Blocked · partial ({statusCounts.get("blocked") ?? 0})
+              Blocked - partial ({statusCounts.get("blocked") ?? 0})
             </option>
           </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Dhaka area
           <select
             value={areaFilter}
             onChange={(event) => setAreaFilter(event.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
             aria-label="Filter companies by area"
           >
-            <option value="">All areas</option>
+            <option value="">All areas ({companies.length})</option>
+            <option value="__dhaka__">Dhaka (any area) ({withArea})</option>
+            <option value="__none__">No area assigned ({withoutArea})</option>
             {companyAreas.map(({ name, count }) => (
               <option key={name} value={name}>
                 {name} ({count})
               </option>
             ))}
           </select>
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search companies"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-56"
-            aria-label="Search companies"
-          />
-        </div>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Min verified openings
+          <select
+            value={minOpenings}
+            onChange={(event) => setMinOpenings(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Filter companies by minimum verified openings"
+          >
+            <option value="">Any openings</option>
+            <option value="1">1+ openings</option>
+            <option value="2">2+ openings</option>
+            <option value="3">3+ openings</option>
+            <option value="5">5+ openings</option>
+            <option value="10">10+ openings</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Pipeline jobs
+          <select
+            value={minJobs}
+            onChange={(event) => setMinJobs(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Filter companies by pipeline jobs"
+          >
+            <option value="">Any pipeline jobs</option>
+            <option value="1">Has pipeline jobs ({withJobs})</option>
+            <option value="2">2+ pipeline jobs</option>
+            <option value="3">3+ pipeline jobs</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Careers page
+          <select
+            value={careersFilter}
+            onChange={(event) => setCareersFilter(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Filter companies by careers page availability"
+          >
+            <option value="">Any careers status</option>
+            <option value="yes">Has careers page</option>
+            <option value="no">No careers page</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Social links
+          <select
+            value={socialFilter}
+            onChange={(event) => setSocialFilter(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Filter companies by social links"
+          >
+            <option value="">Any social status</option>
+            <option value="yes">Has social links</option>
+            <option value="no">No social links</option>
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">
+          Sort by
+          <select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case tracking-normal text-slate-800"
+            aria-label="Sort companies"
+          >
+            <option value="tier">Evidence tier</option>
+            <option value="openings">Verified openings (high to low)</option>
+            <option value="jobs">Pipeline jobs (high to low)</option>
+            <option value="name">Company name (A-Z)</option>
+            <option value="area">Area (A-Z)</option>
+          </select>
+        </label>
       </div>
+
       <p className="mt-2 text-xs text-slate-500">
-        Showing {shown.length} of {filtered.length} companies. Only the verified hiring tier has confirmed live
-        openings; partial and site-only entries are watchlist evidence, not fully verified.
+        Showing all {num(sorted.length)} matching companies out of {num(companies.length)}. Only the verified
+        hiring tier has confirmed live openings; partial and site-only entries are watchlist evidence, not fully
+        verified.
       </p>
-      <div className="mt-3 max-h-96 overflow-auto rounded-xl border border-slate-100">
+      <div className="mt-3 overflow-x-auto rounded-xl border border-slate-100">
         <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-4 py-2 font-semibold">Company</th>
               <th className="px-4 py-2 font-semibold">Area</th>
@@ -645,7 +854,7 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
             </tr>
           </thead>
           <tbody>
-            {shown.map((company) => {
+            {sorted.map((company) => {
               const social = company.social ?? {};
               const socialLinks = [
                 { label: "LinkedIn", href: social.linkedin },
@@ -662,9 +871,9 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
                 company.checked_at ? `checked ${company.checked_at}` : ""
               ]
                 .filter(Boolean)
-                .join(" · ");
+                .join(" \u00b7 ");
               return (
-                <tr key={`${company.domain}-${company.name}`} className="border-t border-slate-100">
+                <tr key={`${company.domain}-${company.name}`} className="jx-company-row border-t border-slate-100">
                   <td className="px-4 py-2">
                     <div className="font-semibold text-slate-800">
                       {company.name}
@@ -752,29 +961,20 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
           </tbody>
         </table>
       </div>
-      {filtered.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-500">No company matches that search.</p>
-      ) : null}
-      {filtered.length > visible ? (
-        <div className="mt-3 flex justify-center">
-          <button
-            type="button"
-            onClick={() => setVisible((value) => value + 40)}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600"
-          >
-            <ChevronIcon size={16} /> Show more ({filtered.length - visible} remaining)
-          </button>
-        </div>
+      {sorted.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-500">
+          No company matches these filters. Try clearing a filter or widening the area.
+        </p>
       ) : null}
     </div>
   );
 }
 
-export default function Dashboard({ initialStats, initialMatches, initialDrafts, initialError }: Props) {
+export default function Dashboard({ initialStats, initialCompanies, initialMatches, initialDrafts, initialError }: Props) {
   const [stats, setStats] = useState<Stats | null>(initialStats);
   const [matches, setMatches] = useState<Match[]>(initialMatches ?? []);
   const [drafts, setDrafts] = useState<Draft[]>(initialDrafts ?? []);
-  const [companies, setCompanies] = useState<CompanySummary[]>([]);
+  const [companies, setCompanies] = useState<CompanySummary[]>(initialCompanies ?? []);
   const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -997,6 +1197,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
           {[
             ["#dashboard", "Dashboard"],
             ["#how", "Matches"],
+            ["#companies", "Companies"],
             ["#sources", "Sources"],
             ["#drafts", "Drafts"]
           ].map(([href, label]) => (
@@ -1285,7 +1486,7 @@ export default function Dashboard({ initialStats, initialMatches, initialDrafts,
               onSelect={setSourceFilter}
             />
 
-            <CompaniesPanel companies={companies} />
+            <CompaniesPanel companies={companies} areas={stats?.areas ?? []} />
           </div>
         </section>
 
