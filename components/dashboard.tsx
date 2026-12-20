@@ -485,16 +485,27 @@ function SourcePanel({
 
 function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
   const [query, setQuery] = useState("");
+  const [hiringOnly, setHiringOnly] = useState(true);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return companies;
-    return companies.filter((company) =>
-      [company.name, company.domain, company.careers].join(" ").toLowerCase().includes(q)
-    );
-  }, [companies, query]);
+    return companies.filter((company) => {
+      if (hiringOnly && (company.openings ?? 0) <= 0) return false;
+      if (!q) return true;
+      const social = Object.values(company.social ?? {}).join(" ");
+      return [company.name, company.domain, company.website ?? "", company.careers, social]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [companies, query, hiringOnly]);
 
   if (companies.length === 0) return null;
   const withJobs = companies.filter((company) => company.jobs > 0).length;
+  const totalOpenings = companies.reduce((total, company) => total + (company.openings ?? 0), 0);
+  const hiringCount = companies.filter((company) => (company.openings ?? 0) > 0).length;
+  const checkedDates = Array.from(
+    new Set(companies.map((company) => company.checked_at).filter(Boolean))
+  ).join(", ");
 
   return (
     <div className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
@@ -502,74 +513,126 @@ function CompaniesPanel({ companies }: { companies: CompanySummary[] }) {
         <div>
           <h3 className="text-lg font-bold text-slate-900">Bangladesh tech companies</h3>
           <p className="text-sm text-slate-500">
-            {companies.length} curated companies · {withJobs} with jobs in the pipeline
+            {companies.length} verified live-hiring companies · {totalOpenings} live non-intern openings
+            {checkedDates ? ` · checked ${checkedDates}` : ""} · {withJobs} with jobs in the pipeline
           </p>
         </div>
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search companies"
-          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-64"
-          aria-label="Search companies"
-        />
+        <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+            <input
+              type="checkbox"
+              checked={hiringOnly}
+              onChange={(event) => setHiringOnly(event.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-indigo-600"
+            />
+            Hiring only ({hiringCount})
+          </label>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search companies"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:w-64"
+            aria-label="Search companies"
+          />
+        </div>
       </div>
       <div className="mt-4 max-h-96 overflow-auto rounded-xl border border-slate-100">
         <table className="w-full text-left text-sm">
           <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-4 py-2 font-semibold">Company</th>
-              <th className="px-4 py-2 font-semibold">Domain</th>
-              <th className="px-4 py-2 font-semibold">Jobs</th>
+              <th className="px-4 py-2 font-semibold">Verified openings</th>
+              <th className="px-4 py-2 font-semibold">Pipeline jobs</th>
               <th className="px-4 py-2 font-semibold">Careers</th>
+              <th className="px-4 py-2 font-semibold">Social</th>
             </tr>
           </thead>
           <tbody>
-            {filtered.map((company) => (
-              <tr key={company.name} className="border-t border-slate-100">
-                <td className="px-4 py-2 font-semibold text-slate-800">
-                  {company.name}
-                  {company.verified ? (
-                    <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-600">
-                      verified
+            {filtered.map((company) => {
+              const social = company.social ?? {};
+              const socialLinks = [
+                { label: "LinkedIn", href: social.linkedin },
+                { label: "Facebook", href: social.facebook },
+                { label: "X", href: social.x },
+              ].filter((link): link is { label: string; href: string } => Boolean(link.href));
+              const websiteHref = company.website || (company.domain ? `https://${company.domain}` : "");
+              const openings = company.openings ?? 0;
+              return (
+                <tr key={company.name} className="border-t border-slate-100">
+                  <td className="px-4 py-2">
+                    <div className="font-semibold text-slate-800">
+                      {company.name}
+                      {company.verified ? (
+                        <span
+                          className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-600"
+                          title={company.checked_at ? `Checked ${company.checked_at}` : "Verified live"}
+                        >
+                          verified
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {websiteHref ? (
+                        <a
+                          href={websiteHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="hover:text-indigo-600"
+                        >
+                          {company.domain || websiteHref}
+                        </a>
+                      ) : (
+                        "-"
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-4 py-2 tabular-nums">
+                    <span className={openings > 0 ? "font-bold text-emerald-600" : "text-slate-400"}>
+                      {openings}
                     </span>
-                  ) : null}
-                </td>
-                <td className="px-4 py-2 text-slate-500">
-                  {company.domain ? (
-                    <a
-                      href={`https://${company.domain}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="hover:text-indigo-600"
-                    >
-                      {company.domain}
-                    </a>
-                  ) : (
-                    "-"
-                  )}
-                </td>
-                <td className="px-4 py-2 tabular-nums">
-                  <span className={company.jobs > 0 ? "font-bold text-emerald-600" : "text-slate-400"}>
-                    {company.jobs}
-                  </span>
-                </td>
-                <td className="px-4 py-2">
-                  {company.careers ? (
-                    <a
-                      href={company.careers}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-semibold text-indigo-600 hover:text-indigo-800"
-                    >
-                      open
-                    </a>
-                  ) : (
-                    "-"
-                  )}
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td className="px-4 py-2 tabular-nums">
+                    <span className={company.jobs > 0 ? "font-semibold text-indigo-600" : "text-slate-400"}>
+                      {company.jobs}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2">
+                    {company.careers ? (
+                      <a
+                        href={company.careers}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-indigo-600 hover:text-indigo-800"
+                      >
+                        open
+                      </a>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
+                  <td className="px-4 py-2">
+                    {socialLinks.length > 0 ? (
+                      <span className="flex flex-wrap gap-2 text-xs font-semibold">
+                        {socialLinks.map((link) => (
+                          <a
+                            key={link.label}
+                            href={link.href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-slate-500 hover:text-indigo-600"
+                          >
+                            {link.label}
+                          </a>
+                        ))}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

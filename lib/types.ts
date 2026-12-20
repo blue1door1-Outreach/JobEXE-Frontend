@@ -71,10 +71,21 @@ export interface SourceSummary {
   last_seen?: string;
 }
 
+export interface CompanySocial {
+  linkedin?: string;
+  facebook?: string;
+  x?: string;
+}
+
 export interface CompanySummary {
   name: string;
   domain: string;
+  website?: string;
   careers: string;
+  social?: CompanySocial;
+  openings?: number;
+  status?: string;
+  checked_at?: string;
   verified: boolean;
   jobs: number;
 }
