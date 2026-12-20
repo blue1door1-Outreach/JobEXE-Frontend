@@ -22,6 +22,7 @@ export interface Match {
   verdict?: string;
   draft_it?: string;
   location?: string;
+  area?: string;
   remote?: string;
   posted_at?: string;
   work_mode?: string;
@@ -53,6 +54,7 @@ export interface Stats {
   drafts: number;
   drafts_open: number;
   last_scan?: string;
+  areas?: string[];
   verdicts: Partial<Record<Verdict, number>>;
   sources?: SourceSummary[];
   source_groups?: SourceGroup[];
@@ -83,8 +85,12 @@ export interface CompanySummary {
   website?: string;
   careers: string;
   social?: CompanySocial;
+  area?: string;
+  address?: string;
   openings?: number;
   status?: string;
+  verification?: string;
+  audit_verdict?: string;
   checked_at?: string;
   verified: boolean;
   jobs: number;
