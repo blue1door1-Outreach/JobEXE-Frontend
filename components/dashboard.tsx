@@ -539,6 +539,11 @@ function CompaniesPanel({
   const [careersFilter, setCareersFilter] = useState("");
   const [socialFilter, setSocialFilter] = useState("");
   const [sortBy, setSortBy] = useState("tier");
+  const [visible, setVisible] = useState(50);
+
+  useEffect(() => {
+    setVisible(50);
+  }, [query, statusFilter, areaFilter, minOpenings, minJobs, careersFilter, socialFilter, sortBy]);
 
   const statusCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -650,6 +655,9 @@ function CompaniesPanel({
     return rows;
   }, [filtered, sortBy]);
 
+  const shown = sorted.slice(0, visible);
+  const remaining = Math.max(0, sorted.length - visible);
+
   const activeFilters = [
     query.trim(),
     statusFilter,
@@ -703,15 +711,26 @@ function CompaniesPanel({
             {checkedDates ? ` \u00b7 checked ${checkedDates}` : ""}
           </p>
         </div>
-        {activeFilters > 0 ? (
-          <button
-            type="button"
-            onClick={clearFilters}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600"
-          >
-            Clear filters ({activeFilters})
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {remaining > 0 ? (
+            <button
+              type="button"
+              onClick={() => setVisible((value) => value + 50)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 transition hover:border-indigo-400 hover:bg-indigo-100"
+            >
+              <ChevronIcon size={14} /> Show more (+50)
+            </button>
+          ) : null}
+          {activeFilters > 0 ? (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-indigo-400 hover:text-indigo-600"
+            >
+              Clear filters ({activeFilters})
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
@@ -837,9 +856,9 @@ function CompaniesPanel({
       </div>
 
       <p className="mt-2 text-xs text-slate-500">
-        Showing all {num(sorted.length)} matching companies out of {num(companies.length)}. Only the verified
-        hiring tier has confirmed live openings; partial and site-only entries are watchlist evidence, not fully
-        verified.
+        Showing {num(shown.length)} of {num(sorted.length)} matching companies out of {num(companies.length)}.
+        Only the verified hiring tier has confirmed live openings; partial and site-only entries are watchlist
+        evidence, not fully verified.
       </p>
       <div className="mt-3 overflow-x-auto rounded-xl border border-slate-100">
         <table className="w-full text-left text-sm">
@@ -854,7 +873,7 @@ function CompaniesPanel({
             </tr>
           </thead>
           <tbody>
-            {sorted.map((company) => {
+            {shown.map((company) => {
               const social = company.social ?? {};
               const socialLinks = [
                 { label: "LinkedIn", href: social.linkedin },
@@ -965,6 +984,20 @@ function CompaniesPanel({
         <p className="mt-3 text-sm text-slate-500">
           No company matches these filters. Try clearing a filter or widening the area.
         </p>
+      ) : null}
+      {remaining > 0 ? (
+        <div className="mt-4 flex flex-col items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setVisible((value) => value + 50)}
+            className="jx-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+          >
+            <ChevronIcon size={16} /> Show more ({num(remaining)} remaining)
+          </button>
+          <span className="text-xs text-slate-400">
+            {num(shown.length)} of {num(sorted.length)} companies shown
+          </span>
+        </div>
       ) : null}
     </div>
   );
