@@ -527,6 +527,9 @@ const COMPANY_TIER_ORDER: Record<string, number> = {
   blocked: 3
 };
 
+const WAKE_TIMEOUT_MS = 180000;
+const WAKE_POLL_MS = 2500;
+
 function companyStatus(company: CompanySummary): string {
   return (company.status || (company.verified ? "hiring" : "site_only")).toLowerCase();
 }
@@ -548,10 +551,12 @@ function companyBadge(company: CompanySummary): string {
 
 function CompaniesPanel({
   companies,
-  areas = []
+  areas = [],
+  waking = false
 }: {
   companies: CompanySummary[];
   areas?: string[];
+  waking?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -706,7 +711,9 @@ function CompaniesPanel({
       <div id="companies" className="mt-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl">
         <h3 className="text-lg font-bold text-slate-900">Bangladesh tech companies</h3>
         <p className="mt-2 text-sm text-slate-500">
-          Company directory is loading. If this stays empty, press Refresh data.
+          {waking
+            ? "Waking the API server... the full company directory will appear automatically."
+            : "Company directory is loading. If this stays empty, press Refresh data."}
         </p>
       </div>
     );
@@ -1032,9 +1039,12 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
   const [companies, setCompanies] = useState<CompanySummary[]>(initialCompanies ?? []);
   const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(false);
+  const [wakeStartedAt, setWakeStartedAt] = useState<number | null>(null);
+  const [waitSeconds, setWaitSeconds] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [modal, setModal] = useState<ModalState>(null);
+  const waking = wakeStartedAt !== null;
 
   const [verdict, setVerdict] = useState("");
   const [onlyFit, setOnlyFit] = useState(true);
@@ -1053,8 +1063,57 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
     setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), 4600);
   }, []);
 
+  useEffect(() => {
+    if (wakeStartedAt === null) {
+      setWaitSeconds(0);
+      return;
+    }
+    const update = () => {
+      setWaitSeconds(Math.max(0, Math.floor((Date.now() - wakeStartedAt) / 1000)));
+    };
+    update();
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [wakeStartedAt]);
+
+  /**
+   * Poll the Worker's lightweight /api/health probe until Render answers.
+   * Returns false only after WAKE_TIMEOUT_MS (~3 minutes). While waiting the
+   * dashboard shows a live timer and keeps polling; once awake the caller
+   * loads all data automatically.
+   */
+  const waitForServer = useCallback(async (): Promise<boolean> => {
+    const started = Date.now();
+    const showTimer = window.setTimeout(() => setWakeStartedAt(started), 1200);
+    try {
+      while (Date.now() - started < WAKE_TIMEOUT_MS) {
+        try {
+          const res = await fetch("/api/health", { cache: "no-store" });
+          if (res.ok) return true;
+          const body = (await res.json().catch(() => null)) as { waking?: boolean } | null;
+          if (body?.waking === false) return true;
+          if (![502, 503, 504].includes(res.status)) return true;
+        } catch {
+          // Worker/network hiccup while Render boots; keep polling.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, WAKE_POLL_MS));
+      }
+      return false;
+    } finally {
+      window.clearTimeout(showTimer);
+      setWakeStartedAt(null);
+    }
+  }, []);
+
   const refresh = useCallback(async (withStats = true) => {
     setLoading(true);
+    setError(null);
+    const ready = await waitForServer();
+    if (!ready) {
+      setError("The API server is still waking up. Press Refresh data to keep waiting.");
+      setLoading(false);
+      return;
+    }
     const results = await Promise.allSettled([
       withStats ? getJson<Stats>("/api/stats") : Promise.resolve(null),
       getJson<Match[]>("/api/matches?limit=500"),
@@ -1095,7 +1154,7 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
       );
     }
     setLoading(false);
-  }, [pushToast]);
+  }, [pushToast, waitForServer]);
 
   useEffect(() => {
     // The server already rendered /stats when it was warm, so do not read it twice.
@@ -1268,22 +1327,49 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
         <div className="ml-auto flex items-center gap-2">
           <span
             className={`inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold ${
-              error ? "text-red-600" : "text-slate-600"
+              error ? "text-red-600" : waking ? "text-amber-600" : "text-slate-600"
             }`}
           >
-            <span className={`h-2 w-2 rounded-full ${error ? "bg-red-500" : "bg-emerald-500"}`} />
-            {error ? "API error" : loading ? "Loading..." : "Connected"}
+            <span
+              className={`h-2 w-2 rounded-full ${
+                error
+                  ? "bg-red-500"
+                  : waking
+                    ? "animate-pulse bg-amber-500"
+                    : loading
+                      ? "animate-pulse bg-indigo-500"
+                      : "bg-emerald-500"
+              }`}
+            />
+            {error
+              ? "API error"
+              : waking
+                ? `Waking API... ${waitSeconds}s`
+                : loading
+                  ? "Loading..."
+                  : "Connected"}
           </span>
           <button
             type="button"
             onClick={() => void refresh()}
+            disabled={loading}
             aria-label="Refresh data"
-            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-500 hover:text-indigo-600"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:border-indigo-500 hover:text-indigo-600 disabled:opacity-50"
           >
             <RefreshIcon size={18} />
           </button>
         </div>
       </header>
+
+      {waking ? (
+        <div className="flex items-center gap-3 border-b border-amber-200 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-800">
+          <RefreshIcon size={18} className="animate-spin" />
+          <span>
+            Waking the API server. Render&apos;s free tier sleeps when idle, so this can take about 30&ndash;60
+            seconds. Waiting {waitSeconds}s &mdash; results will load automatically as soon as it is on.
+          </span>
+        </div>
+      ) : null}
 
       {error ? (
         <div className="flex items-center gap-3 border-b border-red-200 bg-red-50 px-5 py-3 text-sm font-semibold text-red-700">
@@ -1321,7 +1407,7 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
                   className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-indigo-500 hover:text-indigo-600 disabled:opacity-50"
                 >
                   <RefreshIcon size={18} />
-                  {loading ? "Refreshing..." : "Refresh data"}
+                  {waking ? `Waking API... ${waitSeconds}s` : loading ? "Refreshing..." : "Refresh data"}
                 </button>
               </div>
             </div>
@@ -1505,7 +1591,7 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
 
               <MatchGroup
                 title="Dhaka & Bangladesh (local)"
-                empty="No local matches under these filters."
+                empty={waking ? "Waking the API server... matches will appear automatically." : "No local matches under these filters."}
                 rows={localMatches}
                 visible={visible}
                 busy={busy}
@@ -1514,7 +1600,7 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
               />
               <MatchGroup
                 title="International remote (open to Bangladesh / worldwide)"
-                empty="No remote matches under these filters."
+                empty={waking ? "Waking the API server... matches will appear automatically." : "No remote matches under these filters."}
                 rows={remoteMatches}
                 visible={visible}
                 busy={busy}
@@ -1542,7 +1628,7 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
               onSelect={setSourceFilter}
             />
 
-            <CompaniesPanel companies={companies} areas={stats?.areas ?? []} />
+            <CompaniesPanel companies={companies} areas={stats?.areas ?? []} waking={waking} />
           </div>
         </section>
 
@@ -1636,7 +1722,9 @@ export default function Dashboard({ initialStats, initialCompanies, initialMatch
 
             {filteredDrafts.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-slate-300 px-5 py-8 text-center text-sm text-slate-500">
-                No drafts yet. Strong matches are drafted automatically; you can also draft any match above.
+                {waking
+                  ? "Waking the API server... drafts will appear automatically."
+                  : "No drafts yet. Strong matches are drafted automatically; you can also draft any match above."}
               </p>
             ) : null}
           </div>

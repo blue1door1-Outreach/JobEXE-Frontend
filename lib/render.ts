@@ -87,6 +87,32 @@ export async function renderFetch(path: string, init: RequestInit = {}): Promise
   throw lastError instanceof Error ? lastError : new Error("API request failed");
 }
 
+/**
+ * Single fast liveness check for the dashboard's wake-wait loop. Unlike
+ * `renderFetch`, it does not retry internally: it times out in ~12s and lets
+ * the browser poll again, so the page can keep showing a live "waking" timer
+ * while Render boots (cold starts can take 50-60s).
+ */
+export async function probeApi(timeoutMs = 12000): Promise<{ ok: boolean; status: number }> {
+  const token = apiToken();
+  if (!token) {
+    throw new NotConfiguredError(
+      "API_TOKEN is not configured on the server. Set it with `wrangler secret put API_TOKEN`."
+    );
+  }
+  try {
+    const res = await fetch(apiBase() + "/health", {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    await res.body?.cancel().catch(() => undefined);
+    return { ok: res.ok, status: res.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+
 export async function renderJson<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await renderFetch(path, init);
   if (!res.ok) {
@@ -104,7 +130,7 @@ export async function renderJson<T>(path: string, init: RequestInit = {}): Promi
 
 export function jsonError(error: unknown): Response {
   if (error instanceof NotConfiguredError) {
-    return Response.json({ error: error.message }, { status: 503 });
+    return Response.json({ error: error.message, waking: false }, { status: 503 });
   }
   const message = error instanceof Error ? error.message : "Unexpected error";
   if (/^API (502|503|504):/.test(message)) {
@@ -112,7 +138,8 @@ export function jsonError(error: unknown): Response {
       {
         error:
           "The API is temporarily unavailable while the free Render service wakes up. Wait a few seconds and try Refresh data again.",
-        detail: message
+        detail: message,
+        waking: true
       },
       { status: 503, headers: { "Retry-After": "10" } }
     );

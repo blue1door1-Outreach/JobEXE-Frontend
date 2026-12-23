@@ -28,7 +28,16 @@ Browser  ->  /api/*  (this Worker, route handlers)  ->  Render API  ->  Google S
 | `components/dashboard.tsx` | The interactive UI (client component) |
 | `lib/render.ts` | Server-only fetch helper that attaches the token |
 | `app/api/stats`, `matches`, `drafts`, `draft`, `discover`, `rescore`, `cv/[id]` | Thin proxies to Render |
+| `app/api/health` | Fast liveness probe used by the dashboard wake-wait loop (503 while Render sleeps) |
 | `cloudflare.config.ts` | Worker config: `API_URL` (text var) and `API_TOKEN` (secret) |
+
+## Waking the free Render API
+
+Render's free tier sleeps when idle. When the dashboard loads or you press
+Refresh, it first probes `/api/health`; while Render boots the page shows a
+live "Waking API... Ns" timer and keeps polling for up to 3 minutes. As soon as
+the API answers, data loads automatically. Transient `502/503/504` responses
+are also retried in the Worker and browser.
 
 ## Local development
 
