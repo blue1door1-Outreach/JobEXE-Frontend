@@ -144,13 +144,33 @@ function matchSourceLabel(match: Match): string {
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, { cache: "no-store" });
-  const type = res.headers.get("content-type") ?? "";
-  const body = type.includes("application/json") ? await res.json() : null;
-  if (!res.ok) {
-    throw new Error(body?.error ?? body?.detail ?? `Request failed (${res.status})`);
+  const delays = [1500, 4000];
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    let res: Response;
+    try {
+      res = await fetch(url, { cache: "no-store" });
+    } catch (error) {
+      lastError = error;
+      if (attempt >= delays.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      continue;
+    }
+    const type = res.headers.get("content-type") ?? "";
+    const body = (type.includes("application/json")
+      ? await res.json().catch(() => null)
+      : null) as { error?: string; detail?: string } | null;
+    if (!res.ok) {
+      const message = body?.error ?? body?.detail ?? `Request failed (${res.status})`;
+      if ([502, 503, 504].includes(res.status) && attempt < delays.length) {
+        await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+        continue;
+      }
+      throw new Error(message);
+    }
+    return body as T;
   }
-  return body as T;
+  throw lastError instanceof Error ? lastError : new Error("Request failed");
 }
 
 async function postJson<T>(url: string, payload: unknown): Promise<T> {
@@ -160,7 +180,9 @@ async function postJson<T>(url: string, payload: unknown): Promise<T> {
     body: JSON.stringify(payload ?? {})
   });
   const type = res.headers.get("content-type") ?? "";
-  const body = type.includes("application/json") ? await res.json() : null;
+  const body = (type.includes("application/json")
+    ? await res.json().catch(() => null)
+    : null) as { error?: string; detail?: string } | null;
   if (!res.ok) {
     throw new Error(body?.error ?? body?.detail ?? `Request failed (${res.status})`);
   }

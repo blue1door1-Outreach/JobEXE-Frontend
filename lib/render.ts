@@ -27,7 +27,32 @@ export function apiToken(): string {
 
 export class NotConfiguredError extends Error {}
 
-/** Server-side call to the Render API. The bearer token never leaves the server. */
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+const RETRY_DELAYS_MS = [1500, 3000, 5000, 8000, 12000];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryDelay(attempt: number, res?: Response): number {
+  const header = res?.headers.get("retry-after");
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(seconds * 1000, 12000);
+    }
+  }
+  return RETRY_DELAYS_MS[attempt] ?? 12000;
+}
+
+/**
+ * Server-side call to the Render API. The bearer token never leaves the server.
+ *
+ * The free Render service sleeps when idle and can answer 502/503 for a short
+ * while it boots. Safe reads (GET/HEAD) are retried with backoff so the first
+ * dashboard load rides out the cold start instead of surfacing a 502. Writes
+ * are never retried here because repeating them could double-create drafts.
+ */
 export async function renderFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const token = apiToken();
   if (!token) {
@@ -37,7 +62,29 @@ export async function renderFetch(path: string, init: RequestInit = {}): Promise
   }
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
-  return fetch(apiBase() + path, { ...init, headers, cache: "no-store" });
+
+  const method = (init.method ?? "GET").toUpperCase();
+  const canRetry = method === "GET" || method === "HEAD";
+  const maxAttempts = canRetry ? RETRY_DELAYS_MS.length + 1 : 1;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(apiBase() + path, { ...init, headers, cache: "no-store" });
+      if (!canRetry || !RETRYABLE_STATUSES.has(res.status) || attempt === maxAttempts - 1) {
+        return res;
+      }
+      await res.body?.cancel().catch(() => undefined);
+      await sleep(retryDelay(attempt, res));
+    } catch (error) {
+      lastError = error;
+      if (!canRetry || attempt === maxAttempts - 1) {
+        throw error;
+      }
+      await sleep(retryDelay(attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("API request failed");
 }
 
 export async function renderJson<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -60,5 +107,15 @@ export function jsonError(error: unknown): Response {
     return Response.json({ error: error.message }, { status: 503 });
   }
   const message = error instanceof Error ? error.message : "Unexpected error";
+  if (/^API (502|503|504):/.test(message)) {
+    return Response.json(
+      {
+        error:
+          "The API is temporarily unavailable while the free Render service wakes up. Wait a few seconds and try Refresh data again.",
+        detail: message
+      },
+      { status: 503, headers: { "Retry-After": "10" } }
+    );
+  }
   return Response.json({ error: message }, { status: 502 });
 }
